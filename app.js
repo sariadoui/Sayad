@@ -101,6 +101,8 @@ const ICONS = {
   link: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   plus: '<path d="M5 12h14M12 5v14"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  filter: '<path d="M22 3H2l8 9.5V19l4 2v-8.5L22 3z"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
 };
 const icon = (n, s = 18) => `<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ICONS[n] || ''}</svg>`;
 
@@ -403,11 +405,14 @@ function matchFilter(p, f) { return f === 'all' || (f === 'ready' ? isReady(p) :
 function viewProducts() {
   const q = S.q.toLowerCase();
   const list = S.products.filter(p => matchFilter(p, S.filter) && (!q || `${p.name} ${p.category || ''}`.toLowerCase().includes(q)));
-  $('#view').innerHTML = pageHead('المنتجات', S.products.length ? `${plural(S.products.length, 'منتج واحد', 'منتجان', 'منتجات', 'منتجاً')} مرتبة حسب النقطة. اضغط على أي منتج لترى تفاصيله.` : 'لم تضف أي منتج بعد.') + `
-    <div class="filters" role="group" aria-label="تصفية حسب المرحلة">${FILTERS.map(([k, t]) => `<button type="button" data-f="${k}" aria-pressed="${S.filter === k}">${t} ${S.products.filter(p => matchFilter(p, k)).length}</button>`).join('')}</div>
+  const filterBox = `<label class="select-box" title="تصفية حسب المرحلة">
+      <span class="ic-start">${icon('filter', 16)}</span>
+      <select id="stageFilter" aria-label="تصفية حسب المرحلة">${FILTERS.map(([k, t]) => `<option value="${k}" ${S.filter === k ? 'selected' : ''}>${k === 'all' ? 'كل المراحل' : t} (${S.products.filter(p => matchFilter(p, k)).length})</option>`).join('')}</select>
+      <span class="ic-end">${icon('down', 18)}</span></label>`;
+  $('#view').innerHTML = pageHead('المنتجات', S.products.length ? `${plural(S.products.length, 'منتج واحد', 'منتجان', 'منتجات', 'منتجاً')} مرتبة حسب النقطة. اضغط على أي منتج لترى تفاصيله.` : 'لم تضف أي منتج بعد.', filterBox) + `
     ${S.q ? `<p class="mut" style="margin:0">نتائج البحث عن «${esc(S.q)}»: ${list.length}. <a href="#/products" id="clearQ">مسح البحث</a></p>` : ''}
     ${S.products.length ? `<section class="card">${productTable(list, { full: true })}<div class="card-foot">${legend()}</div></section>` : welcome()}`;
-  $$('[data-f]').forEach(b => b.onclick = () => { S.filter = b.dataset.f; viewProducts(); });
+  $('#stageFilter').onchange = e => { S.filter = e.target.value; viewProducts(); $('#stageFilter').focus(); };
   const c = $('#clearQ'); if (c) c.onclick = e => { e.preventDefault(); S.q = ''; $('#q').value = ''; viewProducts(); };
   const w = $('#welcomeAdd'); if (w) w.onclick = () => openForm();
 }
