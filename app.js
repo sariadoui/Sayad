@@ -70,11 +70,6 @@ function plural(n, one, two, few, many) {
   if (n === 2) return two;
   return `${n} ${n >= 3 && n <= 10 ? few : many}`;
 }
-function verdict(s) {
-  if (s >= 70) return 'يستحق اختباراً إعلانياً';
-  if (s >= 50) return 'متوسط: راجع نقاط ضعفه قبل الاختبار';
-  return 'ضعيف: الأفضل تركه';
-}
 function weakest(p) {
   let w = null;
   for (const [k, name, max] of PARTS) { const r = (Number(p[k]) || 0) / max; if (!w || r < w.r) w = { r, name }; }
@@ -103,6 +98,7 @@ const ICONS = {
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   filter: '<path d="M22 3H2l8 9.5V19l4 2v-8.5L22 3z"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
+  flag: '<path d="M4 22V4h13l-2 4 2 4H4"/>',
 };
 const icon = (n, s = 18) => `<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ICONS[n] || ''}</svg>`;
 
@@ -434,26 +430,50 @@ async function viewProduct(id) {
   const tests = S.tests.filter(t => t.product_id === id);
   const s = scoreOf(S0), st = stageOf(P);
   const set = settings();
-  const [bg, fg] = tintOf(P.name);
-
-  const stepBtn = (k, n) => `<button type="button" data-stage="${k}" aria-pressed="${st === k}" class="${k === 'rejected' ? 'rej' : ''}">${n ? n + '. ' : ''}${STAGES[k]}</button>`;
   const cpaText = isNum(S0.max_cpa)
-    ? (S0.max_cpa > 0 ? 'إذا كلّفتك الطلبية في الإعلان أكثر من هذا تخسر.' : 'الهامش لا يغطي مصاريف الطرد المرفوض.')
-    : 'أدخل سعر البيع والتكلفة لحسابه.';
+    ? (S0.max_cpa > 0 ? 'فوقها تخسر في الإعلان' : 'الهامش لا يغطي مصاريف الإرجاع')
+    : 'أدخل السعر والتكلفة لحسابها';
+  const unit = v => isNum(v) ? `<span dir="ltr">${fmt(v)}</span><span class="u"> د.ت</span>` : '—';
+  const ringLen = (2 * Math.PI * 36 * Math.max(0, Math.min(100, s)) / 100).toFixed(1);
+  const ringColor = { ok: '#059669', warn: '#D97706', bad: '#DC2626' }[tone(s)];
+  const vTitle = s >= 70 ? 'قوي' : s >= 50 ? 'متوسط' : 'ضعيف';
+  const vText = s >= 70 ? 'يستحق اختباراً إعلانياً.' : s >= 50 ? 'راجع نقاط ضعفه قبل الاختبار.' : 'الأفضل تركه أو تحسين نقاط ضعفه.';
+  const srcLink = safeUrl(P.source_url) ? `، <a href="${safeUrl(P.source_url)}" target="_blank" rel="noopener">رابط المصدر ${icon('link', 13)}</a>` : '';
 
   $('#view').innerHTML = `
   <a href="#/products" class="back">${icon('back', 16)}كل المنتجات</a>
-  <section class="hero">
-    <div class="hero-head">
-      ${thumb(P, 84, 'lg')}
-      <div class="grow"><h1>${esc(P.name)}</h1><small>${esc(P.category || 'بدون صنف')}${safeUrl(P.source_url) ? `، <a href="${safeUrl(P.source_url)}" target="_blank" rel="noopener" style="color:#C7CBFF">رابط المصدر ${icon('link', 13)}</a>` : ''}</small></div>
-      <div style="display:flex;gap:8px"><button type="button" class="btn ghost sm" id="ed">${icon('edit', 15)}تعديل</button><button type="button" class="btn ghost sm" id="del">${icon('trash', 15)}حذف</button></div>
+  <section class="card prod-hero">
+    <div class="ph-left">
+      <div class="ph-id">
+        ${thumb(P, 84, 'lg')}
+        <div class="grow"><h1>${esc(P.name)}</h1><small>${esc(P.category || 'بدون صنف')}${srcLink}</small></div>
+        <div class="ph-icons">
+          <button type="button" class="btn ghost sq" data-act="edit" aria-label="تعديل المنتج">${icon('edit', 16)}</button>
+          <button type="button" class="btn danger sq" data-act="delete" aria-label="حذف المنتج">${icon('trash', 16)}</button>
+        </div>
+      </div>
+      <div class="ph-actions">
+        <label class="select-box">
+          <span class="ic-start">${icon('flag', 16)}</span>
+          <select id="stageSel" aria-label="مرحلة المنتج">${Object.entries(STAGES).map(([k, t]) => `<option value="${k}" ${k === st ? 'selected' : ''}>المرحلة: ${t}</option>`).join('')}</select>
+          <span class="ic-end">${icon('down', 18)}</span>
+        </label>
+        <button type="button" class="btn ghost ph-wide" data-act="edit">${icon('edit', 15)}تعديل</button>
+        <button type="button" class="btn danger ph-wide" data-act="delete">${icon('trash', 15)}حذف</button>
+      </div>
     </div>
-    <div class="stepper" role="group" aria-label="مرحلة المنتج"><span>المرحلة:</span>${stepBtn('idea', 1)}${stepBtn('testing', 2)}${stepBtn('winner', 3)}${stepBtn('rejected')}</div>
-    <div class="tiles">
-      <div class="tile"><small>النقطة</small><b style="color:${s >= 70 ? 'var(--ok-l)' : s >= 50 ? '#FBBF24' : '#FCA5A5'}">${Math.round(s)}<span style="font-size:14px;font-weight:500;color:var(--side-mut)"> من 100</span></b><p>${verdict(s)}. أضعف نقطة: ${weakest(S0)}.</p></div>
-      <div class="tile pri"><small>أقصى تكلفة للطلبية</small><b>${money(S0.max_cpa)}</b><p>${cpaText}</p></div>
-      <div class="tile"><small>هامش الوحدة</small><b>${money(S0.unit_margin)}</b><p>السعر ناقص التكلفة والتوصيل (${fmt(set.delivery_fee)} د.ت).</p></div>
+    <div class="ph-right">
+      <div class="ring-row">
+        <div class="ring">
+          <svg role="img" aria-label="النقطة ${Math.round(s)} من 100" viewBox="0 0 88 88"><circle cx="44" cy="44" r="36" fill="none" stroke="#F1F2F7" stroke-width="9"/><circle cx="44" cy="44" r="36" fill="none" stroke="${ringColor}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${ringLen} 226.2" transform="rotate(-90 44 44)"/></svg>
+          <span><b class="t-${tone(s)}">${Math.round(s)}</b><small>من 100</small></span>
+        </div>
+        <div class="verdict"><b class="t-${tone(s)}">${vTitle}</b><p>${vText} أضعف نقطة: <strong>${esc(weakest(S0))}</strong>.</p></div>
+      </div>
+      <div class="boxes">
+        <div class="mbox pri"><small>أقصى تكلفة للطلبية</small><b class="${isNum(S0.max_cpa) && S0.max_cpa <= 0 ? 't-bad' : ''}">${unit(S0.max_cpa)}</b><p>${cpaText}</p></div>
+        <div class="mbox"><small>هامش الوحدة</small><b>${unit(S0.unit_margin)}</b><p>بعد التكلفة والتوصيل (${fmt(set.delivery_fee)} د.ت)</p></div>
+      </div>
     </div>
   </section>
 
@@ -535,19 +555,21 @@ async function viewProduct(id) {
     </aside>
   </div>`;
 
-  $('#ed').onclick = () => openForm(P);
-  $('#del').onclick = async () => {
+  $$('[data-act=edit]').forEach(b => b.onclick = () => openForm(P));
+  $$('[data-act=delete]').forEach(b => b.onclick = async () => {
     if (!confirm(`حذف «${P.name}» وكل بياناته (الاختبارات، الإشارات، المنافسين)؟ لا يمكن التراجع.`)) return;
     const { error } = await sb.from('products').delete().eq('id', id);
     if (error) return fail(error);
     await loadAll(); toast('حُذف المنتج'); location.hash = '#/products';
-  };
-  $$('[data-stage]').forEach(b => b.onclick = async () => {
-    if (b.dataset.stage === st) return;
-    const { error } = await sb.from('products').update({ status: b.dataset.stage }).eq('id', id);
-    if (error) return fail(error);
-    await loadAll(); toast(`نُقل المنتج إلى: ${STAGES[b.dataset.stage]}`); viewProduct(id);
   });
+  $('#stageSel').onchange = async e => {
+    const to = e.target.value;
+    e.target.disabled = true;
+    const { error } = await sb.from('products').update({ status: to }).eq('id', id);
+    e.target.disabled = false;
+    if (error) { e.target.value = st; return fail(error); }
+    await loadAll(); toast(`نُقل المنتج إلى: ${STAGES[to]}`); viewProduct(id);
+  };
   $$('form[data-t]').forEach(f => f.onsubmit = async e => {
     e.preventDefault();
     const btn = f.querySelector('button'); btn.disabled = true;
