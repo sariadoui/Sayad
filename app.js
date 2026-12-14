@@ -21,7 +21,18 @@ const SRC = { aliexpress: 'AliExpress', google_trends: 'Google Trends', tiktok: 
 const MET = { orders: 'عدد الطلبات', ad_age_days: 'عمر الإعلان (يوم)', trend_index: 'مؤشر الترند', views: 'المشاهدات', ads_count: 'عدد الإعلانات' };
 const PLATFORMS = { meta: 'Meta', tiktok: 'TikTok', other: 'منصة أخرى' };
 const SUPPLIERS = { import: 'استيراد', local: 'مورّد محلي' };
-const DEFAULT_SETTINGS = { delivery_fee: 8, return_fee: 6, confirm_rate: 0.8, delivery_rate: 0.75 };
+const DEFAULT_SETTINGS = {
+  delivery_fee: 8, return_fee: 6, confirm_rate: 0.8, delivery_rate: 0.75,
+  auto_categories: ['15', '6', '509', '44', '66', '1501', '26', '18', '34', '39'],
+  auto_max_price_usd: 200, auto_min_orders: 100, ship_cost_tnd: 10, customs_pct: 0.3, price_multiplier: 2.5,
+};
+// الأصناف الرئيسية في AliExpress (المعرّف ← الاسم بالعربية)
+const ALI_CATS = {
+  '15': 'المنزل والحديقة', '6': 'الأجهزة المنزلية', '509': 'الهواتف وملحقاتها', '44': 'الإلكترونيات',
+  '66': 'الجمال والصحة', '1501': 'الأم والطفل', '26': 'الألعاب والهوايات', '18': 'الرياضة والترفيه',
+  '34': 'السيارات والدراجات', '39': 'الإنارة', '13': 'تجهيزات المنزل', '1420': 'العدّة والأدوات',
+  '7': 'الحاسوب والمكتب', '36': 'المجوهرات والإكسسوارات', '1524': 'الحقائب', '1511': 'الساعات',
+};
 // المعايير الخمسة: [الحقل، الاسم، الحد الأقصى، اللون، الشرح]
 const PARTS = [
   ['margin_pts', 'الهامش', 30, 'c1', 'يُحسب من أقصى تكلفة للطلبية'],
@@ -31,11 +42,12 @@ const PARTS = [
   ['wow_pts', 'الإبهار', 10, 'c5', 'تقييمك أنت من 0 إلى 10'],
 ];
 const NAV = [
-  ['dashboard', 'لوحة التحكم', 'الرئيسية', 'grid'],
-  ['products', 'المنتجات', 'المنتجات', 'box'],
-  ['tests', 'الاختبارات الإعلانية', 'الاختبارات', 'megaphone'],
-  ['competitors', 'المنافسون في تونس', 'المنافسون', 'users'],
-  ['settings', 'الإعدادات', 'الإعدادات', 'sliders'],
+  ['dashboard', 'لوحة التحكم', 'الرئيسية', 'grid', true],
+  ['suggestions', 'الاقتراحات', 'الاقتراحات', 'sparkles', true],
+  ['products', 'المنتجات', 'المنتجات', 'box', true],
+  ['tests', 'الاختبارات الإعلانية', 'الاختبارات', 'megaphone', true],
+  ['competitors', 'المنافسون في تونس', 'المنافسون', 'users', false],
+  ['settings', 'الإعدادات', 'الإعدادات', 'sliders', true],
 ];
 
 /* =====================================================
@@ -99,6 +111,10 @@ const ICONS = {
   filter: '<path d="M22 3H2l8 9.5V19l4 2v-8.5L22 3z"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   flag: '<path d="M4 22V4h13l-2 4 2 4H4"/>',
+  sparkles: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 3v4M17 5h4M5 17v4M3 19h4"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
+  star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/>',
 };
 const icon = (n, s = 18) => `<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ICONS[n] || ''}</svg>`;
 
@@ -201,23 +217,30 @@ document.addEventListener('click', e => {
 /* =====================================================
    3. البيانات
    ===================================================== */
-const S = { user: null, products: [], tests: [], settings: null, q: '', filter: 'all' };
+const S = { user: null, products: [], tests: [], settings: null, q: '', filter: 'all', newCount: 0, lastRun: null, fx: null };
 const byId = id => S.products.find(p => p.id === id);
 const latestTest = id => S.tests.find(t => t.product_id === id);   // الاختبارات مرتبة من الأحدث
-const settings = () => S.settings || DEFAULT_SETTINGS;
+const settings = () => ({ ...DEFAULT_SETTINGS, ...(S.settings || {}) });
 
 async function loadAll() {
-  const [p, t, s] = await Promise.all([
+  const [p, t, s, c, r, fx] = await Promise.all([
     sb.from('product_scores').select('*').order('total_score', { ascending: false }),
     sb.from('ad_test_results').select('*').order('created_at', { ascending: false }),
     sb.from('settings').select('*').maybeSingle(),
+    sb.from('candidates').select('id', { count: 'exact', head: true }).eq('status', 'new'),
+    sb.from('fetch_runs').select('*').order('started_at', { ascending: false }).limit(1),
+    sb.from('fetch_runs').select('usd_tnd').not('usd_tnd', 'is', null).order('started_at', { ascending: false }).limit(1),
   ]);
-  const bad = [p, t, s].find(r => r.error);
+  const bad = [p, t, s].find(x => x.error);
   if (bad) fail(bad.error);
   S.products = p.data || [];
   S.tests = t.data || [];
   S.settings = s.data || null;
+  S.newCount = c.count || 0;
+  S.lastRun = r.data?.[0] || null;
+  S.fx = Number(fx.data?.[0]?.usd_tnd) || null;
   renderSideSettings();
+  renderNavBadges();
 }
 
 /* =====================================================
@@ -255,8 +278,15 @@ $('#out').onclick = () => sb.auth.signOut();
 /* =====================================================
    5. الهيكل: القوائم، البحث، التنقل
    ===================================================== */
-$('#sideNav').innerHTML = NAV.map(([k, t, , ic]) => `<a href="#/${k}" data-nav="${k}">${icon(ic, 19)}${t}</a>`).join('');
-$('#tabNav').innerHTML = NAV.map(([k, , t, ic]) => `<a href="#/${k}" data-nav="${k}"><span class="pill">${icon(ic, 20)}</span>${t}</a>`).join('');
+$('#sideNav').innerHTML = NAV.map(([k, t, , ic]) => `<a href="#/${k}" data-nav="${k}">${icon(ic, 19)}${t}<span class="nav-badge" data-badge="${k}" hidden></span></a>`).join('');
+$('#tabNav').innerHTML = NAV.filter(n => n[4]).map(([k, , t, ic]) => `<a href="#/${k}" data-nav="${k}"><span class="pill">${icon(ic, 20)}<span class="nav-dot" data-badge="${k}" hidden></span></span>${t}</a>`).join('');
+function renderNavBadges() {
+  $$('[data-badge="suggestions"]').forEach(b => {
+    b.hidden = !S.newCount;
+    if (b.classList.contains('nav-badge')) b.textContent = S.newCount > 99 ? '99+' : S.newCount;
+    b.setAttribute('aria-label', `${S.newCount} اقتراحات جديدة`);
+  });
+}
 
 function renderAccount() {
   const email = S.user?.email || '';
@@ -278,7 +308,7 @@ $('#q').addEventListener('input', () => {
 });
 $('#add').onclick = () => openForm();
 
-const VIEWS = { dashboard: viewDashboard, products: viewProducts, tests: viewTests, competitors: viewCompetitors, settings: viewSettings };
+const VIEWS = { dashboard: viewDashboard, suggestions: viewSuggestions, products: viewProducts, tests: viewTests, competitors: viewCompetitors, settings: viewSettings };
 function route() {
   if (!S.user) return;
   const [, name = 'dashboard', id] = location.hash.split('/');
@@ -346,7 +376,7 @@ function welcome() {
       <h2>ابدأ بإضافة أول فكرة منتج</h2>
       <p class="mut" style="margin:0">الأداة تعطي كل منتج نقطة من 100، وتحسب أقصى ما يمكنك دفعه في الإعلان لكل طلبية دون خسارة.</p>
       <ol class="steps">
-        <li><span>1</span><div>أضف فكرة منتج مع سعر البيع وتكلفة الوحدة واصلة إلى تونس.</div></li>
+        <li><span>1</span><div>أضف فكرة منتج بنفسك، أو اخترها من <a href="#/suggestions">الاقتراحات</a> التي تجلبها الأداة كل صباح من AliExpress.</div></li>
         <li><span>2</span><div>سجّل إشارات الطلب من الأسواق الأخرى والمنافسين في تونس، لتصبح النقطة أدق.</div></li>
         <li><span>3</span><div>اختبر أفضل المنتجات بإعلان صغير، وسجّل النتيجة لتعرف هل هو رابح.</div></li>
       </ol>
@@ -378,6 +408,7 @@ function chart(ps) {
 
 function todos() {
   const out = [];
+  if (S.newCount) out.push(['pri', 'sparkles', `${S.newCount} ${S.newCount === 1 ? 'اقتراح جديد' : 'اقتراحات جديدة'} من AliExpress`, 'منتجات تبيع الآن وتُشحن إلى تونس. راجعها وأضف ما يعجبك.', 'راجع', null, '#/suggestions']);
   const live = S.products.filter(p => stageOf(p) !== 'rejected');
   for (const p of live.filter(p => !isNum(p.sell_price) || !isNum(p.unit_cost)).slice(0, 1))
     out.push(['pri', 'edit', `أكمل بيانات ${p.name}`, 'بدون سعر البيع والتكلفة لا يمكن حساب الهامش ولا أقصى تكلفة للطلبية.', 'أكمل', p.id]);
@@ -398,7 +429,7 @@ function todos() {
 function todosHtml() {
   const list = todos();
   if (!list.length) return '<p class="empty"><b>لا شيء عاجل الآن</b>أضف أفكاراً جديدة أو سجّل إشارات الطلب لمنتجاتك.</p>';
-  return `<div class="todos">${list.map(([t, ic, title, text, cta, id]) => `<a class="todo" href="#/product/${esc(id)}">
+  return `<div class="todos">${list.map(([t, ic, title, text, cta, id, href]) => `<a class="todo" href="${href || `#/product/${esc(id)}`}">
     <span class="ic ${t}">${icon(ic, 18)}</span><span class="tx"><b>${esc(title)}</b><small>${esc(text)}</small></span><span class="go">${cta}</span></a>`).join('')}</div>`;
 }
 
@@ -453,6 +484,7 @@ function viewProducts() {
     return { value: k, text, btn: `${text} (${n})`, badge: n };
   }), S.filter, 'تصفية حسب المرحلة', 'filter');
   $('#view').innerHTML = pageHead('المنتجات', S.products.length ? `${plural(S.products.length, 'منتج واحد', 'منتجان', 'منتجات', 'منتجاً')} مرتبة حسب النقطة. اضغط على أي منتج لترى تفاصيله.` : 'لم تضف أي منتج بعد.', filterBox) + `
+    <a href="#/competitors" class="back mobile-only">${icon('users', 16)}المنافسون في تونس</a>
     ${S.q ? `<p class="mut" style="margin:0">نتائج البحث عن «${esc(S.q)}»: ${list.length}. <a href="#/products" id="clearQ">مسح البحث</a></p>` : ''}
     ${S.products.length ? `<section class="card">${productTable(list, { full: true })}<div class="card-foot">${legend()}</div></section>` : welcome()}`;
   ddBind('stageFilter', v => { S.filter = v; viewProducts(); $('#stageFilter .dd-btn').focus(); });
@@ -630,6 +662,223 @@ async function viewProduct(id) {
 }
 
 /* =====================================================
+   8ب. الاقتراحات (من AliExpress)
+   ===================================================== */
+const catLabel = c => ALI_CATS[c.category_id] || c.category_name || 'صنف آخر';
+const keywordsOf = t => String(t || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter(Boolean).slice(0, 4).join(' ');
+const tnLinks = c => {
+  const k = encodeURIComponent(keywordsOf(c.title));
+  return {
+    ads: `https://www.facebook.com/ads/library/?active_status=active&ad_type=all&country=TN&q=${k}&search_type=keyword_unordered`,
+    trends: `https://trends.google.com/trends/explore?geo=TN&q=${k}`,
+  };
+};
+
+// التكلفة التقديرية وسعر البيع المقترح وأقصى تكلفة للطلبية، من أرقام الإعدادات
+function estimate(c) {
+  const s = settings();
+  if (!isNum(c.price_usd) || !S.fx) return null;
+  const priceTnd = c.price_usd * S.fx;
+  const cost = priceTnd * (1 + Number(s.customs_pct)) + Number(s.ship_cost_tnd);
+  const sell = Math.ceil(cost * Number(s.price_multiplier));
+  const margin = sell - cost - Number(s.delivery_fee);
+  const cpa = s.confirm_rate * s.delivery_rate * margin - s.confirm_rate * (1 - s.delivery_rate) * s.return_fee;
+  const marginPts = Math.max(0, Math.min(30, cpa * 30 / 25));
+  const o = c.orders_recent || 0;
+  const demandPts = o >= 5000 ? 25 : o >= 1000 ? 20 : o >= 300 ? 15 : o >= 100 ? 10 : 5;
+  return { priceTnd, cost, sell, margin, cpa, pre: Math.round(marginPts + demandPts) };
+}
+// نمو الطلبات خلال 7 أيام تقريباً، من القراءات اليومية المحفوظة
+function growth(c) {
+  const h = Array.isArray(c.history) ? c.history.filter(x => x && x.d) : [];
+  if (h.length < 2) return null;
+  const last = h[h.length - 1];
+  const limit = new Date(last.d); limit.setDate(limit.getDate() - 7);
+  const base = [...h].reverse().find(x => new Date(x.d) <= limit) || h[0];
+  if (!base || base === last || !base.o) return null;
+  return (last.o - base.o) / base.o;
+}
+const median = a => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); const m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+const dateTime = d => { if (!d) return '—'; const x = new Date(d); return `${x.getDate()}/${x.getMonth() + 1} ${String(x.getHours()).padStart(2, '0')}:${String(x.getMinutes()).padStart(2, '0')}`; };
+
+const SUG = { status: 'new', cat: 'all', sort: 'pre', shown: 24, rows: [], keys: undefined };
+const SUG_SORTS = [['pre', 'الأعلى نقطة أولية'], ['orders', 'الأكثر طلبات'], ['growth', 'الأسرع نمواً'], ['cpa', 'الأعلى في حد الطلبية'], ['cheap', 'الأرخص']];
+const SUG_STATUS = [['new', 'جديدة'], ['added', 'أُضيفت إلى منتجاتي'], ['dismissed', 'مستبعدة']];
+
+async function viewSuggestions() {
+  $('#view').innerHTML = sugHead() + '<p class="empty">جارٍ التحميل…</p>';
+  const [c, st] = await Promise.all([
+    sb.from('candidates').select('*').order('orders_recent', { ascending: false }).limit(1000),
+    sb.functions.invoke('fetch-products', { body: { action: 'status' } }).catch(() => ({ data: null })),
+  ]);
+  if (!location.hash.startsWith('#/suggestions')) return;
+  if (c.error) return fail(c.error);
+  SUG.rows = c.data || [];
+  SUG.keys = st?.data ? !!st.data.aliexpress : undefined;
+  renderSuggestions();
+}
+
+function sugHead() {
+  return pageHead('الاقتراحات', 'منتجات تبيع الآن في AliExpress وتُشحن إلى تونس. الأداة تجلبها كل صباح، وأنت تختار ما تضيفه إلى منتجاتك.',
+    `<button type="button" class="btn" id="runNow">${icon('refresh', 16)}<span>تحديث الآن</span></button>`);
+}
+
+function runStatus() {
+  const r = S.lastRun;
+  const next = 'التحديث التلقائي كل يوم على الساعة 05:00.';
+  if (SUG.keys === false) return `<section class="card pad setup">
+    <div class="card-head"><span class="ic pri" style="width:40px;height:40px;border-radius:11px;display:flex;align-items:center;justify-content:center">${icon('sparkles', 20)}</span><div class="grow"><h2>اربط حساب AliExpress لتبدأ الاقتراحات</h2><p>الربط مجاني، ويتم مرة واحدة فقط.</p></div></div>
+    <ol class="steps" style="margin:0">
+      <li><span>1</span><div>سجّل في برنامج الأفلييت على <a href="https://portals.aliexpress.com" target="_blank" rel="noopener">portals.aliexpress.com</a> بحساب AliExpress عادي، وأنشئ «Tracking ID».</div></li>
+      <li><span>2</span><div>على <a href="https://openservice.aliexpress.com" target="_blank" rel="noopener">openservice.aliexpress.com</a> أنشئ تطبيقاً من نوع Affiliate API، وانتظر الموافقة عليه.</div></li>
+      <li><span>3</span><div>انسخ App Key وApp Secret من صفحة التطبيق.</div></li>
+      <li><span>4</span><div>أضف القيم الثلاث في Supabase: Edge Functions ← Secrets، بالأسماء <code dir="ltr">ALI_APP_KEY</code> و<code dir="ltr">ALI_APP_SECRET</code> و<code dir="ltr">ALI_TRACKING_ID</code>. ثم اضغط «تحديث الآن».</div></li>
+    </ol></section>`;
+  if (!r) return `<div class="note info">${icon('clock', 16)}لم يعمل الجلب بعد. ${next}</div>`;
+  if (r.status === 'running') return `<div class="note info">${icon('clock', 16)}التحديث يعمل الآن. أعد تحميل الصفحة بعد دقيقة.</div>`;
+  if (r.status === 'error') return `<div class="note bad">${icon('alert', 16)}آخر محاولة (${dateTime(r.started_at)}) لم تنجح: ${esc(r.message || 'خطأ غير معروف')}</div>`;
+  return `<div class="note ok">${icon('check', 16)}آخر تحديث ${dateTime(r.finished_at || r.started_at)}. ${esc(r.message || '')} ${next}</div>`;
+}
+
+function catCompare(rows) {
+  const groups = new Map();
+  for (const c of rows) { if (!groups.has(c.category_id)) groups.set(c.category_id, []); groups.get(c.category_id).push(c); }
+  if (groups.size < 2) return '';
+  const lines = [...groups.entries()].map(([id, list]) => {
+    const est = list.map(estimate).filter(Boolean);
+    return {
+      name: catLabel(list[0]), n: list.length,
+      pre: est.length ? Math.round(est.reduce((a, e) => a + e.pre, 0) / est.length) : null,
+      orders: median(list.map(c => c.orders_recent || 0)),
+      cpa: median(est.map(e => e.cpa)),
+      good: est.filter(e => e.pre >= 35).length,
+    };
+  }).sort((a, b) => (b.pre ?? -1) - (a.pre ?? -1));
+  return `<section class="card">
+    <div class="card-head" style="padding:16px 16px 0"><div class="grow"><h2>أي صنف أفضل؟</h2><p>مقارنة الأصناف التي تراقبها، من المنتجات التي وجدتها الأداة. الأفضل في الأعلى.</p></div></div>
+    <div class="table-wrap"><table class="t cmp">
+      <thead><tr><th scope="col">الصنف</th><th scope="col">المنتجات</th><th scope="col">متوسط النقطة الأولية</th><th scope="col">طلبات منتج عادي</th><th scope="col">أقصى تكلفة للطلبية لمنتج عادي</th><th scope="col">منتجات قوية</th></tr></thead>
+      <tbody>${lines.map((l, i) => `<tr><th scope="row" style="font-weight:700">${i === 0 ? `<span class="chip st-winner" style="margin-inline-end:6px">الأفضل</span>` : ''}${esc(l.name)}</th>
+        <td data-l="المنتجات">${fmt(l.n)}</td><td data-l="متوسط النقطة"><b class="t-${l.pre >= 35 ? 'ok' : l.pre >= 25 ? 'warn' : 'bad'}">${l.pre ?? '—'}</b> <span class="mut">من 55</span></td>
+        <td data-l="طلبات منتج عادي">${fmt(Math.round(l.orders))}</td><td data-l="أقصى تكلفة للطلبية">${money(l.cpa == null ? null : Math.round(l.cpa * 10) / 10)}</td><td data-l="منتجات قوية">${fmt(l.good)}</td></tr>`).join('')}</tbody>
+    </table></div>
+    <div class="card-foot mut" style="font-size:12px">«منتج عادي» يعني الوسط: نصف المنتجات أعلى منه ونصفها أقل. «منتجات قوية» نقطتها الأولية 35 أو أكثر.</div>
+  </section>`;
+}
+
+function sugCard(c) {
+  const e = estimate(c);
+  const g = growth(c);
+  const u = safeUrl(c.image_url);
+  const L = tnLinks(c);
+  const actions = c.status === 'added'
+    ? `<a class="btn soft" href="#/product/${esc(c.product_id || '')}">فتح المنتج</a>`
+    : `<button type="button" class="btn" data-sug-add="${esc(c.id)}">${icon('plus', 16)}أضف إلى منتجاتي</button>
+       ${c.status === 'dismissed'
+         ? `<button type="button" class="btn ghost sq" data-sug-restore="${esc(c.id)}" aria-label="إرجاع إلى الجديدة" title="إرجاع">${icon('undo', 16)}</button>`
+         : `<button type="button" class="btn ghost sq" data-sug-dismiss="${esc(c.id)}" aria-label="استبعاد هذا الاقتراح" title="استبعاد">${icon('x', 16)}</button>`}`;
+  return `<article class="card sug">
+    <a class="sug-img" href="${safeUrl(c.product_url) || '#'}" target="_blank" rel="noopener" aria-label="فتح المنتج في AliExpress">
+      ${icon('box', 48)}${u ? `<img src="${u}" alt="" loading="lazy" referrerpolicy="no-referrer" data-fallback>` : ''}
+      ${e ? `<span class="sug-score t-${e.pre >= 35 ? 'ok' : e.pre >= 25 ? 'warn' : 'bad'}">${e.pre}<small> / 55</small></span>` : ''}
+    </a>
+    <div class="sug-body">
+      <h3 title="${esc(c.title)}" dir="auto">${esc(c.title)}</h3>
+      <div class="sug-meta">${esc(catLabel(c))}${isNum(c.rating_pct) ? `، تقييم ${fmt(c.rating_pct)}%` : ''}</div>
+      <div class="sug-stats">
+        <div><small>طلبات حديثة</small><b>${fmt(c.orders_recent)}</b>${g != null ? `<span class="${g >= 0 ? 't-ok' : 't-bad'}">${g >= 0 ? '↑' : '↓'} ${Math.abs(Math.round(g * 100))}% في أسبوع</span>` : '<span>أول قراءة</span>'}</div>
+        <div><small>سعر AliExpress</small><b dir="ltr">$${fmt(c.price_usd)}</b><span>${e ? `≈ ${fmt(Math.round(e.priceTnd * 10) / 10)} د.ت` : ''}</span></div>
+        <div><small>التكلفة التقديرية</small><b>${e ? money(Math.round(e.cost)) : '—'}</b><span>مع الشحن والديوانة</span></div>
+        <div><small>سعر بيع مقترح</small><b>${e ? money(e.sell) : '—'}</b></div>
+      </div>
+      ${e ? `<div class="sug-cpa ${e.cpa > 0 ? 'ok' : 'bad'}">أقصى تكلفة للطلبية: <b>${money(Math.round(e.cpa * 10) / 10)}</b></div>` : ''}
+      <div class="sug-actions">${actions}</div>
+      <div class="sug-links"><a href="${L.ads}" target="_blank" rel="noopener">إعلانات تونس ${icon('link', 12)}</a><a href="${L.trends}" target="_blank" rel="noopener">Google Trends ${icon('link', 12)}</a></div>
+    </div>
+  </article>`;
+}
+
+function renderSuggestions() {
+  const rows = SUG.rows;
+  const byStatus = k => rows.filter(c => c.status === k);
+  const pool = byStatus(SUG.status);
+  const cats = [...new Set(pool.map(c => c.category_id))];
+  if (SUG.cat !== 'all' && !cats.includes(SUG.cat)) SUG.cat = 'all';
+  let list = pool.filter(c => SUG.cat === 'all' || c.category_id === SUG.cat);
+  const keyed = list.map(c => ({ c, e: estimate(c), g: growth(c) }));
+  const by = {
+    pre: (a, b) => (b.e?.pre ?? -1) - (a.e?.pre ?? -1) || (b.c.orders_recent || 0) - (a.c.orders_recent || 0),
+    orders: (a, b) => (b.c.orders_recent || 0) - (a.c.orders_recent || 0),
+    growth: (a, b) => (b.g ?? -9) - (a.g ?? -9),
+    cpa: (a, b) => (b.e?.cpa ?? -999) - (a.e?.cpa ?? -999),
+    cheap: (a, b) => (a.c.price_usd ?? 1e9) - (b.c.price_usd ?? 1e9),
+  }[SUG.sort];
+  list = keyed.sort(by).map(x => x.c);
+
+  const ddStatus = ddHtml('sugStatus', SUG_STATUS.map(([k, t]) => { const n = byStatus(k).length; return { value: k, text: t, btn: `${t} (${n})`, badge: n }; }), SUG.status, 'حالة الاقتراحات', 'filter');
+  const ddCat = ddHtml('sugCat', [{ value: 'all', text: 'كل الأصناف', btn: `كل الأصناف (${pool.length})`, badge: pool.length },
+    ...cats.map(id => { const n = pool.filter(c => c.category_id === id).length, t = catLabel(pool.find(c => c.category_id === id)); return { value: id, text: t, btn: `${t} (${n})`, badge: n }; })], SUG.cat, 'الصنف', 'box');
+  const ddSort = ddHtml('sugSort', SUG_SORTS.map(([k, t]) => ({ value: k, text: t, btn: `الترتيب: ${t}` })), SUG.sort, 'الترتيب', 'sliders');
+
+  const empty = !rows.length
+    ? (SUG.keys === false ? '' : '<section class="card"><p class="empty"><b>لا توجد اقتراحات بعد</b>اضغط «تحديث الآن» أو انتظر التحديث التلقائي صباح الغد.</p></section>')
+    : !list.length ? `<section class="card"><p class="empty"><b>لا توجد اقتراحات هنا</b>${SUG.status === 'new' ? 'راجعت كل الاقتراحات الجديدة. ستصل غيرها مع التحديث القادم.' : 'جرّب حالة أو صنفاً آخر.'}</p></section>` : '';
+
+  $('#view').innerHTML = sugHead() + runStatus() +
+    (rows.length ? catCompare(rows.filter(c => c.status !== 'dismissed')) : '') +
+    (rows.length ? `<div class="filters-row">${ddStatus}${ddCat}${ddSort}</div>
+      <p class="mut" style="margin:0;font-size:13px">«النقطة الأولية» من 55: الهامش (30) والطلب (25) فقط. المنافسة في تونس واللوجستيك والإبهار تكملها أنت بعد إضافة المنتج، فتصبح النقطة من 100. التكلفة وسعر البيع تقديريان من <a href="#/settings">الإعدادات</a>.</p>` : '') +
+    (empty || `<div class="sug-grid">${list.slice(0, SUG.shown).map(sugCard).join('')}</div>
+      ${list.length > SUG.shown ? `<button type="button" class="btn ghost" id="sugMore" style="align-self:center">عرض المزيد (${list.length - SUG.shown})</button>` : ''}`);
+
+  ddBind('sugStatus', v => { SUG.status = v; SUG.shown = 24; renderSuggestions(); });
+  ddBind('sugCat', v => { SUG.cat = v; SUG.shown = 24; renderSuggestions(); });
+  ddBind('sugSort', v => { SUG.sort = v; renderSuggestions(); });
+  const more = $('#sugMore'); if (more) more.onclick = () => { SUG.shown += 24; renderSuggestions(); };
+  $('#runNow').onclick = runNow;
+  $$('[data-sug-add]').forEach(b => b.onclick = () => addCandidate(SUG.rows.find(c => c.id === b.dataset.sugAdd), b));
+  $$('[data-sug-dismiss]').forEach(b => b.onclick = () => setCandidate(b.dataset.sugDismiss, 'dismissed', 'استُبعد الاقتراح'));
+  $$('[data-sug-restore]').forEach(b => b.onclick = () => setCandidate(b.dataset.sugRestore, 'new', 'أُرجع إلى الاقتراحات الجديدة'));
+}
+
+async function runNow() {
+  const b = $('#runNow'); b.disabled = true; $('span', b).textContent = 'جارٍ الجلب… قد يستغرق دقيقة';
+  const { data, error } = await sb.functions.invoke('fetch-products', { body: { action: 'run' } });
+  if (error && !data) fail(error); else toast(data?.message || 'انتهى التحديث', data?.ok === false ? 'bad' : '');
+  await loadAll();
+  if (location.hash.startsWith('#/suggestions')) viewSuggestions();
+}
+
+async function setCandidate(id, status, msg) {
+  const { error } = await sb.from('candidates').update({ status }).eq('id', id);
+  if (error) return fail(error);
+  const c = SUG.rows.find(x => x.id === id); if (c) c.status = status;
+  S.newCount = SUG.rows.filter(x => x.status === 'new').length; renderNavBadges();
+  toast(msg); renderSuggestions();
+}
+
+async function addCandidate(c, btn) {
+  if (!c) return;
+  btn.disabled = true;
+  const e = estimate(c);
+  const { data, error } = await sb.from('products').insert({
+    name: c.title.split(/\s+/).slice(0, 10).join(' ').slice(0, 120),
+    category: catLabel(c), image_url: c.image_url, source_url: c.product_url,
+    unit_cost: e ? Math.round(e.cost * 10) / 10 : null, sell_price: e ? e.sell : null,
+    supplier_type: 'import', status: 'idea',
+    notes: `أُضيف من اقتراحات AliExpress.\nالاسم الأصلي: ${c.title}\nالتكلفة وسعر البيع تقديريان: راجعهما قبل الاختبار.`,
+  }).select('id').single();
+  if (error) { btn.disabled = false; return fail(error); }
+  await Promise.all([
+    sb.from('signals').insert({ product_id: data.id, source: 'aliexpress', market: 'GLOBAL', metric: 'orders', value: c.orders_recent || 0, url: c.product_url }),
+    sb.from('candidates').update({ status: 'added', product_id: data.id }).eq('id', c.id),
+  ]);
+  await loadAll();
+  toast('أُضيف إلى منتجاتك. أكمل بياناته لتصبح النقطة من 100.');
+  location.hash = `#/product/${data.id}`;
+}
+
+/* =====================================================
    9. صفحة الاختبارات وصفحة المنافسين
    ===================================================== */
 function viewTests() {
@@ -684,7 +933,21 @@ function viewSettings() {
       <div class="formula">أقصى تكلفة للطلبية =<br>(التأكيد × التسليم × هامش الوحدة) − (التأكيد × نسبة الرفض × مصاريف الطرد المرفوض)</div>
       <p class="mut" style="font-size:13px;margin:12px 0 0">هامش الوحدة = سعر البيع − تكلفة الوحدة − سعر التوصيل. إذا دفعت في الإعلان أكثر من «أقصى تكلفة للطلبية» لكل طلبية، فأنت تخسر.</p>
     </section>
-  </div>`;
+  </div>
+  <section class="card pad">
+    <div class="card-head"><div class="grow"><h2>الجلب التلقائي من AliExpress</h2><p>كل صباح تبحث الأداة في هذه الأصناف عن المنتجات الأكثر مبيعاً التي تُشحن إلى تونس، وتضعها في <a href="#/suggestions">الاقتراحات</a>.</p></div><span id="keyStatus" class="chip st-idea">جارٍ التحقق من الربط…</span></div>
+    <form id="autoForm" class="form-grid">
+      <fieldset class="full cats"><legend>الأصناف التي تراقبها</legend>
+        ${Object.entries(ALI_CATS).map(([id, name]) => `<label class="check"><input type="checkbox" name="cat_${id}" value="${id}" ${(s.auto_categories || []).includes(id) ? 'checked' : ''}>${name}</label>`).join('')}
+      </fieldset>
+      <div><label for="a1">أقصى سعر شراء ($)</label><input id="a1" name="auto_max_price_usd" type="number" min="1" step="1" required value="${esc(s.auto_max_price_usd)}"><p class="hint">المنتجات الأغلى لا تُقترح.</p></div>
+      <div><label for="a2">أقل عدد طلبات</label><input id="a2" name="auto_min_orders" type="number" min="0" step="1" required value="${esc(s.auto_min_orders)}"><p class="hint">المنتجات الأقل طلباً في AliExpress لا تُقترح.</p></div>
+      <div><label for="a3">شحن القطعة (د.ت)</label><input id="a3" name="ship_cost_tnd" type="number" min="0" step="0.5" required value="${esc(s.ship_cost_tnd)}"><p class="hint">تقدير، يدخل في التكلفة.</p></div>
+      <div><label for="a4">الديوانة والرسوم (%)</label><input id="a4" name="customs_pct" type="number" min="0" max="200" step="1" required value="${Math.round(s.customs_pct * 100)}"><p class="hint">نسبة تُضاف على سعر AliExpress.</p></div>
+      <div><label for="a5">معامل سعر البيع</label><input id="a5" name="price_multiplier" type="number" min="1" max="10" step="0.1" required value="${esc(s.price_multiplier)}"><p class="hint">سعر البيع المقترح = التكلفة × هذا الرقم.</p></div>
+      <div class="full dlg-foot"><button class="btn">حفظ إعدادات الجلب</button><span class="mut" style="font-size:13px">التغيير في الأصناف يظهر من التحديث القادم.</span></div>
+    </form>
+  </section>`;
   $('#setForm').onsubmit = async e => {
     e.preventDefault();
     const o = formObj(e.target);
@@ -693,6 +956,27 @@ function viewSettings() {
     if (error) return fail(error);
     await loadAll(); toast('تم حفظ الأرقام، وأُعيد حساب كل المنتجات');
   };
+  $('#autoForm').onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target;
+    const cats = $$('input[name^="cat_"]', f).filter(x => x.checked).map(x => x.value);
+    if (!cats.length) return toast('اختر صنفاً واحداً على الأقل.', 'bad');
+    const o = {
+      auto_categories: cats,
+      auto_max_price_usd: Number(f.auto_max_price_usd.value), auto_min_orders: Number(f.auto_min_orders.value),
+      ship_cost_tnd: Number(f.ship_cost_tnd.value), customs_pct: Number(f.customs_pct.value) / 100,
+      price_multiplier: Number(f.price_multiplier.value),
+    };
+    const { error } = await sb.from('settings').upsert({ ...o, user_id: S.user.id });
+    if (error) return fail(error);
+    await loadAll(); toast('حُفظت إعدادات الجلب');
+  };
+  sb.functions.invoke('fetch-products', { body: { action: 'status' } }).then(({ data }) => {
+    const k = $('#keyStatus'); if (!k) return;
+    if (!data) { k.textContent = 'تعذّر التحقق من الربط'; return; }
+    k.className = 'chip ' + (data.aliexpress ? 'st-winner' : 'st-testing');
+    k.textContent = data.aliexpress ? 'AliExpress مربوط' : 'AliExpress غير مربوط بعد';
+  }).catch(() => {});
 }
 
 /* =====================================================
