@@ -151,6 +151,53 @@ function formObj(form) {
   return o;
 }
 
+/* ---------- قائمة منسدلة بتصميم الموقع ----------
+   items: [{ value, text, btn?, badge? }] — btn هو النص الظاهر في الخانة، badge رقم صغير في القائمة */
+function ddHtml(id, items, value, label, ic) {
+  const cur = items.find(i => i.value === value) || items[0];
+  return `<div class="dd" id="${id}">
+    <button type="button" class="dd-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="${esc(label)}: ${esc(cur.btn || cur.text)}">
+      <span class="dd-ic">${icon(ic, 16)}</span><span class="dd-val">${esc(cur.btn || cur.text)}</span><span class="dd-ic dd-arrow">${icon('down', 18)}</span>
+    </button>
+    <ul class="dd-list" role="listbox" aria-label="${esc(label)}" hidden>${items.map(i => `<li role="option" tabindex="-1" data-value="${esc(i.value)}" aria-selected="${i.value === cur.value}">
+      <span class="dd-text">${esc(i.text)}</span>${i.badge != null ? `<span class="dd-badge">${esc(i.badge)}</span>` : ''}<span class="dd-check">${icon('check', 16)}</span></li>`).join('')}</ul>
+  </div>`;
+}
+function ddBind(id, onChange) {
+  const root = document.getElementById(id); if (!root) return;
+  const btn = $('.dd-btn', root), list = $('.dd-list', root);
+  const opts = () => $$('[role=option]', list);
+  const open = () => {
+    list.hidden = false; btn.setAttribute('aria-expanded', 'true');
+    (opts().find(o => o.getAttribute('aria-selected') === 'true') || opts()[0]).focus();
+  };
+  const close = (back = true) => { list.hidden = true; btn.setAttribute('aria-expanded', 'false'); if (back) btn.focus(); };
+  btn.onclick = () => (list.hidden ? open() : close());
+  btn.onkeydown = e => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); open(); } };
+  list.onclick = e => {
+    const li = e.target.closest('[role=option]'); if (!li) return;
+    close();
+    if (li.getAttribute('aria-selected') !== 'true') onChange(li.dataset.value);
+  };
+  list.onkeydown = e => {
+    const o = opts(), i = o.indexOf(document.activeElement);
+    const go = n => { e.preventDefault(); o[Math.max(0, Math.min(o.length - 1, n))].focus(); };
+    if (e.key === 'ArrowDown') go(i + 1);
+    else if (e.key === 'ArrowUp') go(i - 1);
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(o.length - 1);
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); document.activeElement.click(); }
+    else if (e.key === 'Escape') { e.preventDefault(); close(); }
+    else if (e.key === 'Tab') close(false);
+  };
+}
+// الضغط خارج أي قائمة مفتوحة يغلقها
+document.addEventListener('click', e => {
+  $$('.dd-list:not([hidden])').forEach(l => {
+    if (!l.parentElement.contains(e.target)) { l.hidden = true; l.parentElement.querySelector('.dd-btn').setAttribute('aria-expanded', 'false'); }
+  });
+});
+
 /* =====================================================
    3. البيانات
    ===================================================== */
@@ -401,14 +448,14 @@ function matchFilter(p, f) { return f === 'all' || (f === 'ready' ? isReady(p) :
 function viewProducts() {
   const q = S.q.toLowerCase();
   const list = S.products.filter(p => matchFilter(p, S.filter) && (!q || `${p.name} ${p.category || ''}`.toLowerCase().includes(q)));
-  const filterBox = `<label class="select-box" title="تصفية حسب المرحلة">
-      <span class="ic-start">${icon('filter', 16)}</span>
-      <select id="stageFilter" aria-label="تصفية حسب المرحلة">${FILTERS.map(([k, t]) => `<option value="${k}" ${S.filter === k ? 'selected' : ''}>${k === 'all' ? 'كل المراحل' : t} (${S.products.filter(p => matchFilter(p, k)).length})</option>`).join('')}</select>
-      <span class="ic-end">${icon('down', 18)}</span></label>`;
+  const filterBox = ddHtml('stageFilter', FILTERS.map(([k, t]) => {
+    const n = S.products.filter(p => matchFilter(p, k)).length, text = k === 'all' ? 'كل المراحل' : t;
+    return { value: k, text, btn: `${text} (${n})`, badge: n };
+  }), S.filter, 'تصفية حسب المرحلة', 'filter');
   $('#view').innerHTML = pageHead('المنتجات', S.products.length ? `${plural(S.products.length, 'منتج واحد', 'منتجان', 'منتجات', 'منتجاً')} مرتبة حسب النقطة. اضغط على أي منتج لترى تفاصيله.` : 'لم تضف أي منتج بعد.', filterBox) + `
     ${S.q ? `<p class="mut" style="margin:0">نتائج البحث عن «${esc(S.q)}»: ${list.length}. <a href="#/products" id="clearQ">مسح البحث</a></p>` : ''}
     ${S.products.length ? `<section class="card">${productTable(list, { full: true })}<div class="card-foot">${legend()}</div></section>` : welcome()}`;
-  $('#stageFilter').onchange = e => { S.filter = e.target.value; viewProducts(); $('#stageFilter').focus(); };
+  ddBind('stageFilter', v => { S.filter = v; viewProducts(); $('#stageFilter .dd-btn').focus(); });
   const c = $('#clearQ'); if (c) c.onclick = e => { e.preventDefault(); S.q = ''; $('#q').value = ''; viewProducts(); };
   const w = $('#welcomeAdd'); if (w) w.onclick = () => openForm();
 }
@@ -453,11 +500,7 @@ async function viewProduct(id) {
         </div>
       </div>
       <div class="ph-actions">
-        <label class="select-box">
-          <span class="ic-start">${icon('flag', 16)}</span>
-          <select id="stageSel" aria-label="مرحلة المنتج">${Object.entries(STAGES).map(([k, t]) => `<option value="${k}" ${k === st ? 'selected' : ''}>المرحلة: ${t}</option>`).join('')}</select>
-          <span class="ic-end">${icon('down', 18)}</span>
-        </label>
+        ${ddHtml('stageSel', Object.entries(STAGES).map(([k, t]) => ({ value: k, text: t, btn: `المرحلة: ${t}` })), st, 'مرحلة المنتج', 'flag')}
         <button type="button" class="btn ghost ph-wide" data-act="edit">${icon('edit', 15)}تعديل</button>
         <button type="button" class="btn danger ph-wide" data-act="delete">${icon('trash', 15)}حذف</button>
       </div>
@@ -562,14 +605,13 @@ async function viewProduct(id) {
     if (error) return fail(error);
     await loadAll(); toast('حُذف المنتج'); location.hash = '#/products';
   });
-  $('#stageSel').onchange = async e => {
-    const to = e.target.value;
-    e.target.disabled = true;
+  ddBind('stageSel', async to => {
+    const btn = $('#stageSel .dd-btn'); btn.disabled = true;
     const { error } = await sb.from('products').update({ status: to }).eq('id', id);
-    e.target.disabled = false;
-    if (error) { e.target.value = st; return fail(error); }
+    btn.disabled = false;
+    if (error) return fail(error);
     await loadAll(); toast(`نُقل المنتج إلى: ${STAGES[to]}`); viewProduct(id);
-  };
+  });
   $$('form[data-t]').forEach(f => f.onsubmit = async e => {
     e.preventDefault();
     const btn = f.querySelector('button'); btn.disabled = true;
