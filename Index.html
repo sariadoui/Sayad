@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>صيّاد المنتجات</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<section id="auth" hidden>
+  <div class="card">
+    <div class="logo" style="margin-bottom:1rem">صيّاد المنتجات</div>
+    <form id="authForm">
+      <label>البريد الإلكتروني</label><input name="email" type="email" dir="ltr" required>
+      <label style="margin-top:.7rem">كلمة السر</label><input name="password" type="password" minlength="6" dir="ltr" required>
+      <div style="display:flex;gap:.5rem;margin-top:1rem">
+        <button class="btn" value="in">دخول</button>
+        <button class="btn ghost" value="up">حساب جديد</button>
+      </div>
+      <div class="msg" id="authMsg"></div>
+    </form>
+  </div>
+</section>
+
+<div id="app" hidden>
+  <header><div class="bar">
+    <div class="logo">صيّاد المنتجات</div>
+    <nav><a data-v="products" class="on">المنتجات</a><a data-v="settings">الإعدادات</a></nav>
+    <div class="sp"></div>
+    <button class="btn ghost sm" id="out">خروج</button>
+  </div></header>
+  <main>
+    <section id="v-products">
+      <div class="kpis" id="kpis"></div>
+      <div class="card">
+        <div class="tools">
+          <input id="q" placeholder="ابحث عن منتج أو صنف…">
+          <select id="fs"><option value="">كل الحالات</option></select>
+          <div class="sp"></div>
+          <button class="btn" id="add">+ منتج جديد</button>
+        </div>
+        <div class="wrap"><table class="tbl">
+          <thead><tr><th>المنتج</th><th>النقطة</th><th>سعر البيع</th><th>هامش الوحدة</th><th>أقصى تكلفة/طلبية</th><th>منافسون</th><th>الحالة</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table></div>
+      </div>
+    </section>
+    <section id="v-settings" hidden>
+      <div class="card" style="max-width:560px">
+        <h3 style="margin-top:0">إعدادات الحساب الاقتصادي</h3>
+        <p class="mut">هذه الأرقام تدخل في حساب الهامش وأقصى تكلفة لكل طلبية لكل المنتجات. حدّثها من نتائجك الحقيقية.</p>
+        <form id="setForm" class="grid">
+          <div><label>سعر التوصيل (د.ت)</label><input name="delivery_fee" type="number" step="0.001" min="0" required></div>
+          <div><label>مصاريف الطرد المرفوض (د.ت)</label><input name="return_fee" type="number" step="0.001" min="0" required></div>
+          <div><label>نسبة التأكيد (%)</label><input name="confirm_rate" type="number" min="0" max="100" required></div>
+          <div><label>نسبة التسليم (%)</label><input name="delivery_rate" type="number" min="0" max="100" required></div>
+          <div class="full"><button class="btn">حفظ</button> <span class="msg" id="setMsg"></span></div>
+        </form>
+      </div>
+    </section>
+  </main>
+</div>
+
+<dialog id="dlgForm"></dialog>
+<dialog id="dlgView"></dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
