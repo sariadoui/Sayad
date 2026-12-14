@@ -192,10 +192,13 @@ a.side-card:hover{color:#fff;border-color:#3B4290}
 .prod small{display:block;font-size:12px;color:var(--mut)}
 .card-foot{display:flex;flex-wrap:wrap;gap:14px;align-items:center;padding:12px 16px;border-top:1px solid #EEF0F5}
 
-/* ----- أزرار التصفية ----- */
-.filters{display:flex;flex-wrap:wrap;gap:6px}
-.filters button{height:36px;padding:0 14px;border:1px solid #D9DCE8;border-radius:999px;background:#fff;font-size:13px;cursor:pointer}
-.filters button[aria-pressed="true"]{background:var(--navy);border-color:var(--navy);color:#fff;font-weight:700}
+/* ----- خانة التصفية (قائمة منسدلة) ----- */
+.select-box{position:relative;display:inline-flex;align-items:center;margin:0;min-width:240px;color:var(--ink)}
+.select-box select{appearance:none;-webkit-appearance:none;height:42px;min-height:42px;border:1px solid #D9DCE8;border-radius:12px;background:#fff;padding-block:0;padding-inline:40px 40px;font-size:14px;font-weight:600;cursor:pointer}
+.select-box select:hover{border-color:#C7CBFF}
+.select-box .ic-start,.select-box .ic-end{position:absolute;display:flex;pointer-events:none;color:var(--mut2)}
+.select-box .ic-start{inset-inline-start:13px}
+.select-box .ic-end{inset-inline-end:12px}
 
 /* ----- أفضل منتج ----- */
 .best{display:flex;flex-direction:column;gap:14px;padding:16px}
@@ -311,6 +314,8 @@ dialog::backdrop{background:rgba(21,25,55,.55)}
   .hero-head h1{font-size:20px}
   .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
   .card.pad{padding:16px}
+  .page-head .actions{flex:1 1 100%}
+  .select-box{width:100%}
   .dlg-body{grid-template-columns:1fr}
   .checks{padding-top:0;flex-direction:row;gap:20px}
   /* الجدول يتحول إلى بطاقات */
