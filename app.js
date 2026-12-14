@@ -7,23 +7,139 @@ const SUPABASE_URL = 'https://tqnowuhnfytlqyxjbmce.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_uNQ0vMEV3Tr0bQmQy9oSEg_oaDZTryQ';
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-/* ---------- النصوص الثابتة ---------- */
-const ST  = { idea:'فكرة', shortlist:'قائمة مختصرة', testing:'قيد الاختبار', winner:'رابح', rejected:'مرفوض' };
-const SRC = { aliexpress:'AliExpress', google_trends:'Google Trends', tiktok:'TikTok', meta_ads:'إعلانات Meta', amazon:'Amazon', temu:'Temu', other:'آخر' };
-const MET = { orders:'عدد الطلبات', ad_age_days:'عمر الإعلان (يوم)', trend_index:'مؤشر الترند', views:'المشاهدات', ads_count:'عدد الإعلانات' };
-const PLATFORMS = { meta:'Meta', tiktok:'TikTok', other:'أخرى' };
-const SUPPLIERS = { import:'استيراد', local:'مورّد محلي' };
-const DEFAULT_SETTINGS = { delivery_fee: 8, return_fee: 6, confirm_rate: .8, delivery_rate: .75 };
+/* =====================================================
+   1. الثوابت
+   ===================================================== */
+const STAGES = { idea: 'فكرة', testing: 'قيد الاختبار', winner: 'رابح', rejected: 'مرفوض' };
+const STAGE_HELP = {
+  idea: 'منتجات أضفتها ولم تختبرها بعد. النقطة تساعدك تختار أيها تختبر أولاً.',
+  testing: 'تصرف عليها إعلاناً صغيراً (50 إلى 100 د.ت) لتعرف هل تبيع فعلاً.',
+  winner: 'أثبت الاختبار أنها تربح. هذه التي تضعها في متجرك وتزيد إعلاناتها.',
+  rejected: 'خسرت في الاختبار أو نقطتها ضعيفة. تبقى هنا حتى لا تعيد تجربتها.',
+};
+const SRC = { aliexpress: 'AliExpress', google_trends: 'Google Trends', tiktok: 'TikTok', meta_ads: 'إعلانات Meta', amazon: 'Amazon', temu: 'Temu', other: 'مصدر آخر' };
+const MET = { orders: 'عدد الطلبات', ad_age_days: 'عمر الإعلان (يوم)', trend_index: 'مؤشر الترند', views: 'المشاهدات', ads_count: 'عدد الإعلانات' };
+const PLATFORMS = { meta: 'Meta', tiktok: 'TikTok', other: 'منصة أخرى' };
+const SUPPLIERS = { import: 'استيراد', local: 'مورّد محلي' };
+const DEFAULT_SETTINGS = { delivery_fee: 8, return_fee: 6, confirm_rate: 0.8, delivery_rate: 0.75 };
+// المعايير الخمسة: [الحقل، الاسم، الحد الأقصى، اللون، الشرح]
+const PARTS = [
+  ['margin_pts', 'الهامش', 30, 'c1', 'يُحسب من أقصى تكلفة للطلبية'],
+  ['demand_pts', 'الطلب', 25, 'c2', 'من إشارات الطلب في الأسواق الأخرى'],
+  ['competition_pts', 'ضعف المنافسة', 20, 'c3', 'يرتفع كلما قلّ المنافسون في تونس'],
+  ['logistics_pts', 'اللوجستيك', 15, 'c4', 'الوزن، قابلية الكسر، المقاسات'],
+  ['wow_pts', 'الإبهار', 10, 'c5', 'تقييمك أنت من 0 إلى 10'],
+];
+const NAV = [
+  ['dashboard', 'لوحة التحكم', 'الرئيسية', 'grid'],
+  ['products', 'المنتجات', 'المنتجات', 'box'],
+  ['tests', 'الاختبارات الإعلانية', 'الاختبارات', 'megaphone'],
+  ['competitors', 'المنافسون في تونس', 'المنافسون', 'users'],
+  ['settings', 'الإعدادات', 'الإعدادات', 'sliders'],
+];
 
-/* ---------- أدوات مساعدة ---------- */
-const $ = s => document.querySelector(s);
-const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
-const url = u => /^https?:\/\//i.test(u || '') ? esc(u) : '';
-const num = v => v == null || v === '' ? '—' : String(Math.round(Number(v) * 100) / 100);
-const pct = v => v == null ? '—' : Math.round(v * 100) + '%';
-const opts = (o, sel) => Object.entries(o).map(([k, t]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${t}</option>`).join('');
-const link = u => url(u) ? `<a href="${url(u)}" target="_blank" rel="noopener">فتح ↗</a>` : '';
-const color = s => s >= 70 ? 'var(--ok)' : s >= 50 ? 'var(--warn)' : 'var(--bad)';
+/* =====================================================
+   2. أدوات مساعدة
+   ===================================================== */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const safeUrl = u => /^https?:\/\//i.test(u || '') ? esc(u) : '';
+const isNum = v => v !== null && v !== undefined && v !== '' && !isNaN(v);
+const fmt = v => isNum(v) ? Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 }) : '—';
+const money = v => isNum(v) ? `<span dir="ltr">${fmt(v)}</span> د.ت` : '—';
+const pct = v => isNum(v) ? Math.round(v * 100) + '%' : '—';
+const scoreOf = p => Number(p?.total_score) || 0;
+const tone = s => s >= 70 ? 'ok' : s >= 50 ? 'warn' : 'bad';
+const stageOf = p => p?.status === 'shortlist' ? 'idea' : p?.status;
+const isReady = p => stageOf(p) === 'idea' && scoreOf(p) >= 70;
+const opts = (o, sel) => Object.entries(o).map(([k, t]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${esc(t)}</option>`).join('');
+const dateTxt = d => { if (!d) return '—'; const [y, m, dd] = String(d).slice(0, 10).split('-'); return `${+dd}/${+m}/${y}`; };
+const firstWord = s => String(s || '').trim().split(/\s+/)[0] || '';
+function competitorsTxt(n) {
+  n = Number(n) || 0;
+  if (n === 0) return 'لا منافس له';
+  if (n === 1) return 'منافس واحد';
+  if (n === 2) return 'منافسان';
+  if (n <= 10) return `${n} منافسين`;
+  return `${n} منافساً`;
+}
+function plural(n, one, two, few, many) {
+  n = Number(n) || 0;
+  if (n === 1) return one;
+  if (n === 2) return two;
+  return `${n} ${n >= 3 && n <= 10 ? few : many}`;
+}
+function verdict(s) {
+  if (s >= 70) return 'يستحق اختباراً إعلانياً';
+  if (s >= 50) return 'متوسط: راجع نقاط ضعفه قبل الاختبار';
+  return 'ضعيف: الأفضل تركه';
+}
+function weakest(p) {
+  let w = null;
+  for (const [k, name, max] of PARTS) { const r = (Number(p[k]) || 0) / max; if (!w || r < w.r) w = { r, name }; }
+  return w?.name;
+}
+
+// الأيقونات (خطوط SVG)
+const ICONS = {
+  grid: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  box: '<path d="M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.3 7 12 12l8.7-5M12 22V12"/>',
+  megaphone: '<path d="m3 11 18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>',
+  sliders: '<path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/>',
+  bulb: '<path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V16h8v-1.3A7 7 0 0 0 12 2z"/>',
+  trophy: '<path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18M4 22h16M10 14.7V17c0 .6-.5 1-1 1.2C7.9 18.8 7 20.2 7 22M14 14.7V17c0 .6.5 1 1 1.2 1.1.6 2 2 2 3.8M18 2H6v7a6 6 0 0 0 12 0V2z"/>',
+  xcircle: '<circle cx="12" cy="12" r="9"/><path d="m15 9-6 6M9 9l6 6"/>',
+  chevron: '<path d="m15 18-6-6 6-6"/>',
+  back: '<path d="M5 12h14M12 5l7 7-7 7"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
+  link: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  plus: '<path d="M5 12h14M12 5v14"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+};
+const icon = (n, s = 18) => `<svg aria-hidden="true" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ICONS[n] || ''}</svg>`;
+
+// صورة المنتج: الصورة الحقيقية إن وُجد رابطها، وإلا أيقونة ملوّنة حسب اسم المنتج
+const TINTS = [['#EEF0FF', '#4F46E5'], ['#FFF1DB', '#B45309'], ['#E0F2FE', '#0369A1'], ['#FCE7F3', '#BE185D'], ['#DCFCE7', '#047857'], ['#EDE9FE', '#6D28D9']];
+function tintOf(name) { let h = 0; for (const c of String(name)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return TINTS[h % TINTS.length]; }
+function thumb(p, size = 44, cls = '') {
+  const [bg, fg] = tintOf(p?.name);
+  const u = safeUrl(p?.image_url);
+  return `<span class="thumb ${cls}" style="width:${size}px;height:${size}px;background:${bg};color:${fg}">${icon('box', Math.round(size * 0.5))}${u ? `<img src="${u}" alt="" loading="lazy" referrerpolicy="no-referrer" data-fallback>` : ''}</span>`;
+}
+// إذا فشل تحميل صورة، نحذفها فتظهر الأيقونة التي تحتها
+document.addEventListener('error', e => { if (e.target?.matches?.('img[data-fallback]')) e.target.remove(); }, true);
+
+function chip(p) {
+  if (isReady(p)) return '<span class="chip st-ready">جاهزة للاختبار</span>';
+  const s = stageOf(p);
+  return `<span class="chip st-${esc(s)}">${esc(STAGES[s] ?? s)}</span>`;
+}
+function dna(p) {
+  return `<span class="dna">${PARTS.map(([k, , max, c]) => {
+    const w = Math.max(0, Math.min(100, (Number(p[k]) || 0) / max * 100));
+    return `<span class="seg" style="flex:${max}"><i style="width:${w}%;background:var(--${c})"></i></span>`;
+  }).join('')}</span>`;
+}
+function scoreCell(p) {
+  const s = scoreOf(p);
+  return `<div class="score"><b class="t-${tone(s)}">${Math.round(s)}</b>${dna(p)}</div>`;
+}
+const legend = () => `<div class="legend"><span>الألوان تحت النقطة:</span>${PARTS.map(([, n, , c]) => `<span><i style="background:var(--${c})"></i>${n}</span>`).join('')}</div>`;
+const pageHead = (title, sub, actions = '') => `<div class="page-head"><div><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}</div>${actions ? `<div class="actions">${actions}</div>` : ''}</div>`;
+
+let toastTimer;
+function toast(text, kind = '') {
+  const t = $('#toast');
+  t.textContent = text; t.className = kind; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 3500);
+}
+function fail(error) { toast(error?.message || 'حدث خطأ، حاول مرة أخرى.', 'bad'); }
 
 // يحوّل حقول النموذج إلى كائن جاهز للحفظ (الحقول الفارغة تصبح null)
 function formObj(form) {
@@ -37,242 +153,522 @@ function formObj(form) {
   return o;
 }
 
-/* ================= الدخول والخروج ================= */
+/* =====================================================
+   3. البيانات
+   ===================================================== */
+const S = { user: null, products: [], tests: [], settings: null, q: '', filter: 'all' };
+const byId = id => S.products.find(p => p.id === id);
+const latestTest = id => S.tests.find(t => t.product_id === id);   // الاختبارات مرتبة من الأحدث
+const settings = () => S.settings || DEFAULT_SETTINGS;
+
+async function loadAll() {
+  const [p, t, s] = await Promise.all([
+    sb.from('product_scores').select('*').order('total_score', { ascending: false }),
+    sb.from('ad_test_results').select('*').order('created_at', { ascending: false }),
+    sb.from('settings').select('*').maybeSingle(),
+  ]);
+  const bad = [p, t, s].find(r => r.error);
+  if (bad) fail(bad.error);
+  S.products = p.data || [];
+  S.tests = t.data || [];
+  S.settings = s.data || null;
+  renderSideSettings();
+}
+
+/* =====================================================
+   4. الدخول والخروج
+   ===================================================== */
+const AUTH_ERRORS = {
+  'Invalid login credentials': 'البريد أو كلمة السر غير صحيحة.',
+  'Email not confirmed': 'أكّد بريدك الإلكتروني أولاً من الرسالة التي وصلتك.',
+};
 $('#authForm').addEventListener('submit', async e => {
   e.preventDefault();
   const { email, password } = formObj(e.target);
-  const up = e.submitter?.value === 'up';
   const msg = $('#authMsg');
-  msg.className = 'msg mut'; msg.textContent = '…';
-
-  const { data, error } = up
-    ? await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } })
-    : await sb.auth.signInWithPassword({ email, password });
-
-  if (error) { msg.className = 'msg bad'; msg.textContent = error.message; return; }
-  if (up && !data.session) { msg.className = 'msg ok'; msg.textContent = 'تم إنشاء الحساب. أكّد بريدك الإلكتروني ثم ادخل.'; return; }
+  msg.className = 'msg mut'; msg.textContent = 'جارٍ الدخول…';
+  const { error } = await sb.auth.signInWithPassword({ email, password });
+  if (error) { msg.className = 'msg t-bad'; msg.textContent = AUTH_ERRORS[error.message] || error.message; return; }
   msg.textContent = '';
   e.target.reset();
 });
 
-// يُظهر صفحة الدخول أو التطبيق حسب حالة الجلسة
-sb.auth.onAuthStateChange((event, session) => setTimeout(() => {
+sb.auth.onAuthStateChange((event, session) => setTimeout(async () => {
+  S.user = session?.user ?? null;
   $('#auth').hidden = !!session;
   $('#app').hidden = !session;
-  if (session && (event === 'INITIAL_SESSION' || event === 'SIGNED_IN')) loadProducts();
+  if (session && (event === 'INITIAL_SESSION' || event === 'SIGNED_IN')) {
+    renderAccount();
+    $('#view').innerHTML = '<p class="empty">جارٍ التحميل…</p>';
+    await loadAll();
+    route();
+  }
 }, 0));
 
 $('#out').onclick = () => sb.auth.signOut();
 
-/* ================= التنقل بين الصفحات ================= */
-document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
-  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
-  $('#v-products').hidden = b.dataset.v !== 'products';
-  $('#v-settings').hidden = b.dataset.v !== 'settings';
-  if (b.dataset.v === 'settings') loadSettings();
+/* =====================================================
+   5. الهيكل: القوائم، البحث، التنقل
+   ===================================================== */
+$('#sideNav').innerHTML = NAV.map(([k, t, , ic]) => `<a href="#/${k}" data-nav="${k}">${icon(ic, 19)}${t}</a>`).join('');
+$('#tabNav').innerHTML = NAV.map(([k, , t, ic]) => `<a href="#/${k}" data-nav="${k}"><span class="pill">${icon(ic, 20)}</span>${t}</a>`).join('');
+
+function renderAccount() {
+  const email = S.user?.email || '';
+  $('#userEmail').textContent = email;
+  $('#avatar').textContent = (email[0] || '؟').toUpperCase();
+}
+function renderSideSettings() {
+  const s = settings();
+  $('#sideSet').innerHTML = `<span class="t">أرقام الحساب</span><span class="side-grid">
+    <span>التوصيل <b>${fmt(s.delivery_fee)} د.ت</b></span><span>الإرجاع <b>${fmt(s.return_fee)} د.ت</b></span>
+    <span>التأكيد <b>${pct(s.confirm_rate)}</b></span><span>التسليم <b>${pct(s.delivery_rate)}</b></span></span>`;
+}
+
+$('#q').addEventListener('input', () => {
+  S.q = $('#q').value.trim();
+  if (S.q) S.filter = 'all';   // البحث يشمل كل المراحل
+  if (!location.hash.startsWith('#/products')) location.hash = '#/products';
+  else viewProducts();
 });
-
-/* ================= قائمة المنتجات ================= */
-let all = [];
-$('#fs').insertAdjacentHTML('beforeend', opts(ST));
-
-async function loadProducts() {
-  const { data, error } = await sb.from('product_scores').select('*').order('total_score', { ascending: false });
-  if (error) return alert(error.message);
-  all = data;
-  renderKpis();
-  renderRows();
-}
-
-function renderKpis() {
-  const c = k => all.filter(p => p.status === k).length;
-  $('#kpis').innerHTML = [
-    ['إجمالي المنتجات', all.length],
-    ['القائمة المختصرة', c('shortlist')],
-    ['قيد الاختبار', c('testing')],
-    ['منتجات رابحة', c('winner')],
-  ].map(([t, v]) => `<div class="card kpi"><span>${t}</span><b>${v}</b></div>`).join('');
-}
-
-function renderRows() {
-  const q = $('#q').value.trim().toLowerCase(), f = $('#fs').value;
-  const list = all.filter(p => (!f || p.status === f) && (!q || (p.name + ' ' + (p.category || '')).toLowerCase().includes(q)));
-  $('#rows').innerHTML = list.length ? list.map(p => {
-    const s = Number(p.total_score) || 0;
-    const img = url(p.image_url) ? `<img class="thumb" src="${url(p.image_url)}" alt="">` : '<span class="thumb"></span>';
-    const cpaClass = p.max_cpa == null ? '' : p.max_cpa > 0 ? 'ok' : 'bad';
-    return `<tr class="row" data-id="${esc(p.id)}">
-      <td><div class="prod">${img}<div><b>${esc(p.name)}</b><div class="mut">${esc(p.category)}</div></div></div></td>
-      <td><div class="score"><b style="color:${color(s)}">${Math.round(s)}</b><div class="meter"><i style="width:${s}%;background:${color(s)}"></i></div></div></td>
-      <td>${num(p.sell_price)}</td>
-      <td>${num(p.unit_margin)}</td>
-      <td class="${cpaClass}"><b>${num(p.max_cpa)}</b></td>
-      <td>${p.competitors ?? 0}</td>
-      <td><span class="badge b-${esc(p.status)}">${ST[p.status] ?? esc(p.status)}</span></td></tr>`;
-  }).join('') : `<tr><td colspan="7" class="empty">لا توجد منتجات بعد. ابدأ بإضافة أول فكرة.</td></tr>`;
-}
-
-$('#rows').onclick = e => { const tr = e.target.closest('tr.row'); if (tr) openView(tr.dataset.id); };
-$('#q').oninput = renderRows;
-$('#fs').onchange = renderRows;
 $('#add').onclick = () => openForm();
 
-/* ================= نافذة إضافة / تعديل منتج ================= */
-const dlgF = $('#dlgForm'), dlgV = $('#dlgView');
+const VIEWS = { dashboard: viewDashboard, products: viewProducts, tests: viewTests, competitors: viewCompetitors, settings: viewSettings };
+function route() {
+  if (!S.user) return;
+  const [, name = 'dashboard', id] = location.hash.split('/');
+  const nav = name === 'product' ? 'products' : (VIEWS[name] ? name : 'dashboard');
+  $$('[data-nav]').forEach(a => {
+    const on = a.dataset.nav === nav;
+    a.classList.toggle('on', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+  if (name === 'product' && id) return viewProduct(id);
+  (VIEWS[name] || viewDashboard)();
+}
+window.addEventListener('hashchange', () => { route(); window.scrollTo(0, 0); });
 
-function openForm(p = {}) {
-  const v = k => esc(p[k] ?? '');
-  dlgF.innerHTML = `<form id="pf">
-  <div class="dh"><b>${p.id ? 'تعديل المنتج' : 'منتج جديد'}</b><button type="button" class="btn ghost sm" data-close>✕</button></div>
-  <div class="db grid">
-    <div class="full"><label>اسم المنتج *</label><input name="name" required value="${v('name')}"></div>
-    <div><label>الصنف</label><input name="category" value="${v('category')}"></div>
-    <div><label>الحالة</label><select name="status">${opts(ST, p.status)}</select></div>
-    <div><label>تكلفة الوحدة واصلة (د.ت)</label><input name="unit_cost" type="number" step="0.001" min="0" value="${v('unit_cost')}"></div>
-    <div><label>سعر البيع (د.ت)</label><input name="sell_price" type="number" step="0.001" min="0" value="${v('sell_price')}"></div>
-    <div><label>المورّد</label><select name="supplier_type">${opts(SUPPLIERS, p.supplier_type)}</select></div>
-    <div><label>الوزن (غرام)</label><input name="weight_g" type="number" min="0" value="${v('weight_g')}"></div>
-    <div><label>عامل الإبهار (0–10)</label><input name="wow_score" type="number" min="0" max="10" value="${v('wow_score')}"></div>
-    <div class="chk"><input type="checkbox" name="fragile" id="c1" ${p.fragile ? 'checked' : ''}><label for="c1" style="margin:0">قابل للكسر</label></div>
-    <div class="chk"><input type="checkbox" name="has_sizes" id="c2" ${p.has_sizes ? 'checked' : ''}><label for="c2" style="margin:0">فيه مقاسات</label></div>
-    <div class="full"><label>رابط صورة</label><input name="image_url" type="url" dir="ltr" value="${v('image_url')}"></div>
-    <div class="full"><label>رابط المصدر</label><input name="source_url" type="url" dir="ltr" value="${v('source_url')}"></div>
-    <div class="full"><label>ملاحظات</label><textarea name="notes" rows="3">${v('notes')}</textarea></div>
-    <div class="full"><button class="btn">حفظ</button> <span class="msg bad" id="pfMsg"></span></div>
-  </div></form>`;
+// الضغط على أي سطر منتج في الجداول يفتح صفحته
+document.addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-href]');
+  if (tr && !e.target.closest('a,button')) location.hash = tr.dataset.href;
+});
 
-  dlgF.querySelector('[data-close]').onclick = () => dlgF.close();
-  dlgF.querySelector('#pf').onsubmit = async e => {
-    e.preventDefault();
-    const o = formObj(e.target);
-    const { error } = p.id
-      ? await sb.from('products').update(o).eq('id', p.id)
-      : await sb.from('products').insert(o);
-    if (error) return $('#pfMsg').textContent = error.message;
-    dlgF.close();
-    await loadProducts();
-    if (p.id) openView(p.id);
-  };
-  dlgF.showModal();
+/* =====================================================
+   6. لوحة التحكم
+   ===================================================== */
+function viewDashboard() {
+  const ps = S.products;
+  const head = pageHead('لوحة التحكم', 'أين وصلت منتجاتك، وأيها يستحق أن تصرف عليه في الإعلانات.');
+  if (!ps.length) { $('#view').innerHTML = head + welcome(); $('#welcomeAdd').onclick = () => openForm(); return; }
+
+  const count = s => ps.filter(p => stageOf(p) === s).length;
+  const stage = (k, ic, num) => `<a href="#/products" data-filter="${k}" class="stage ${k}">
+      <span class="top-line"><span class="ic">${icon(ic, 20)}</span><span class="name">${num ? num + '. ' : ''}${STAGES[k]}</span><b class="n">${count(k)}</b></span>
+      <p>${STAGE_HELP[k]}</p></a>`;
+  const arrow = `<span class="stage-arrow" aria-hidden="true">${icon('chevron', 20)}</span>`;
+  const best = ps.filter(p => stageOf(p) !== 'rejected').sort((a, b) => scoreOf(b) - scoreOf(a))[0];
+
+  $('#view').innerHTML = head + `
+  <section class="card pad">
+    <div class="card-head"><div class="grow"><h2>مراحل المنتج</h2><p>كل منتج يمر بهذه المراحل بالترتيب. أنت تنقله من مرحلة لأخرى حسب نتيجة الاختبار.</p></div></div>
+    <div class="stages">${stage('idea', 'bulb', 1)}${arrow}${stage('testing', 'megaphone', 2)}${arrow}${stage('winner', 'trophy', 3)}${stage('rejected', 'xcircle')}</div>
+  </section>
+  <div class="row">
+    <section class="card pad main">
+      <div class="card-head"><div class="grow"><h2>كم تدفع في الإعلان لكل طلبية؟</h2><p>كل عمود هو أقصى مبلغ تدفعه لتحصل على طلبية واحدة دون خسارة. العمود الأطول أفضل.</p></div></div>
+      ${chart(ps)}
+    </section>
+    <section class="card pad aside">
+      <div class="card-head"><h2>ماذا تفعل الآن؟</h2></div>
+      ${todosHtml()}
+    </section>
+  </div>
+  <div class="row">
+    <section class="card main">
+      <div class="card-head" style="padding:16px 16px 0"><h2 class="grow">منتجاتك مرتبة حسب النقطة</h2><a href="#/products" style="font-size:13px;font-weight:700">عرض الكل</a></div>
+      ${productTable(ps.slice(0, 6))}
+      <div class="card-foot">${legend()}</div>
+    </section>
+    ${best ? `<section class="card aside">${bestCard(best)}</section>` : ''}
+  </div>`;
+  $$('.stage[data-filter]').forEach(a => a.onclick = () => { S.filter = a.dataset.filter; });
 }
 
-/* ================= نافذة تفاصيل المنتج ================= */
-// جدول صغير مع زر حذف لكل سطر
-function table(rows, cols, tname) {
-  if (!rows.length) return '<p class="mut">لا توجد بيانات بعد.</p>';
-  return `<div class="wrap"><table class="tbl"><thead><tr>${cols.map(c => `<th>${c[0]}</th>`).join('')}<th></th></tr></thead>
-  <tbody>${rows.map(r => `<tr>${cols.map(c => `<td>${c[1](r) ?? ''}</td>`).join('')}<td><button type="button" class="btn ghost sm" data-del="${tname}:${esc(r.id)}">حذف</button></td></tr>`).join('')}</tbody></table></div>`;
+function welcome() {
+  return `<section class="card welcome">
+    <div class="grow">
+      <h2>ابدأ بإضافة أول فكرة منتج</h2>
+      <p class="mut" style="margin:0">الأداة تعطي كل منتج نقطة من 100، وتحسب أقصى ما يمكنك دفعه في الإعلان لكل طلبية دون خسارة.</p>
+      <ol class="steps">
+        <li><span>1</span><div>أضف فكرة منتج مع سعر البيع وتكلفة الوحدة واصلة إلى تونس.</div></li>
+        <li><span>2</span><div>سجّل إشارات الطلب من الأسواق الأخرى والمنافسين في تونس، لتصبح النقطة أدق.</div></li>
+        <li><span>3</span><div>اختبر أفضل المنتجات بإعلان صغير، وسجّل النتيجة لتعرف هل هو رابح.</div></li>
+      </ol>
+      <button type="button" class="btn" id="welcomeAdd">${icon('plus', 16)}إضافة فكرة منتج</button>
+    </div>
+  </section>`;
 }
 
-async function openView(id) {
+function chart(ps) {
+  const list = ps.filter(p => stageOf(p) !== 'rejected').slice(0, 8);
+  const shown = list.length ? list : ps.slice(0, 8);
+  const vals = shown.map(p => isNum(p.max_cpa) ? Number(p.max_cpa) : null);
+  const max = Math.max(5, ...vals.filter(v => v != null));
+  const top = Math.ceil(max / 5) * 5;
+  const ticks = [0, 1, 2, 3, 4, 5].map(i => [fmt(top * i / 5), i * 20]);
+  const best = Math.max(...vals.filter(v => v != null), -Infinity);
+  const bars = shown.map((p, i) => {
+    const v = vals[i];
+    const label = `${p.name}: ${v == null ? 'غير محسوب' : fmt(v) + ' د.ت'}`;
+    if (v == null) return `<a href="#/product/${esc(p.id)}" class="bar none" title="${esc(label)}" aria-label="${esc(label)}"></a>`;
+    if (v <= 0) return `<a href="#/product/${esc(p.id)}" class="bar neg" title="${esc(label)}" aria-label="${esc(label)}"></a>`;
+    const isTop = v === best;
+    return `<a href="#/product/${esc(p.id)}" class="bar ${isTop ? 'top' : ''}" style="height:${(v / top * 100).toFixed(1)}%" title="${esc(label)}" aria-label="${esc(label)}">${isTop ? `<span class="tip">${fmt(v)} د.ت</span>` : ''}</a>`;
+  }).join('');
+  const names = shown.map(p => `<span title="${esc(p.name)}" class="${isNum(p.max_cpa) && p.max_cpa <= 0 ? 't-bad' : ''}">${esc(firstWord(p.name))}</span>`).join('');
+  return `<div class="chart"><div class="y" aria-hidden="true">${ticks.map(([t, b]) => `<span style="bottom:${b}%">${t}</span>`).join('')}</div>
+    <div class="plot"><div class="area">${bars}</div><div class="x">${names}</div></div></div>`;
+}
+
+function todos() {
+  const out = [];
+  const live = S.products.filter(p => stageOf(p) !== 'rejected');
+  for (const p of live.filter(p => !isNum(p.sell_price) || !isNum(p.unit_cost)).slice(0, 1))
+    out.push(['pri', 'edit', `أكمل بيانات ${p.name}`, 'بدون سعر البيع والتكلفة لا يمكن حساب الهامش ولا أقصى تكلفة للطلبية.', 'أكمل', p.id]);
+  for (const p of live.filter(p => stageOf(p) === 'testing')) {
+    const t = latestTest(p.id);
+    if (!t) out.push(['warn', 'clock', `سجّل نتيجة اختبار ${p.name}`, 'لم تسجّل أي نتيجة لهذا الاختبار بعد.', 'سجّل', p.id]);
+    else if (t.profitable) out.push(['ok', 'check', `${p.name}: الاختبار مربح`, `الطلبية كلّفت ${fmt(t.cost_per_lead)} د.ت والحد ${fmt(t.max_cpa)} د.ت. انقله إلى رابح إذا استمر.`, 'افتح', p.id]);
+    else if (t.profitable === false) out.push(['bad', 'alert', `${p.name}: الاختبار خاسر`, `الطلبية كلّفت ${fmt(t.cost_per_lead)} د.ت، أكثر من الحد ${fmt(t.max_cpa)} د.ت.`, 'افتح', p.id]);
+  }
+  for (const p of live.filter(isReady).slice(0, 2))
+    out.push(['pri', 'megaphone', `اختبر ${p.name}`, `نقطته ${Math.round(scoreOf(p))}، و${competitorsTxt(p.competitors)} في تونس.`, 'ابدأ', p.id]);
+  for (const p of live.filter(p => isNum(p.max_cpa) && p.max_cpa <= 0).slice(0, 1))
+    out.push(['bad', 'alert', `${p.name} لا يربح بهذا السعر`, 'الهامش لا يغطي مصاريف الطرد المرفوض. ارفع السعر أو ابحث عن مورّد أرخص.', 'راجع', p.id]);
+  for (const p of live.filter(p => stageOf(p) === 'idea' && scoreOf(p) < 40).slice(0, 1))
+    out.push(['bad', 'alert', `راجع ${p.name}`, `نقطته ${Math.round(scoreOf(p))} منخفضة، الأفضل تركه.`, 'راجع', p.id]);
+  return out.slice(0, 4);
+}
+function todosHtml() {
+  const list = todos();
+  if (!list.length) return '<p class="empty"><b>لا شيء عاجل الآن</b>أضف أفكاراً جديدة أو سجّل إشارات الطلب لمنتجاتك.</p>';
+  return `<div class="todos">${list.map(([t, ic, title, text, cta, id]) => `<a class="todo" href="#/product/${esc(id)}">
+    <span class="ic ${t}">${icon(ic, 18)}</span><span class="tx"><b>${esc(title)}</b><small>${esc(text)}</small></span><span class="go">${cta}</span></a>`).join('')}</div>`;
+}
+
+function bestCard(p) {
+  const t = latestTest(p.id);
+  const [bg, fg] = tintOf(p.name);
+  const u = safeUrl(p.image_url);
+  const s = scoreOf(p);
+  let note = '';
+  if (t?.profitable) note = `<div class="note ok">${icon('check', 16)}الاختبار مربح: الطلبية كلّفت ${fmt(t.cost_per_lead)} د.ت</div>`;
+  else if (t?.profitable === false) note = `<div class="note bad">${icon('alert', 16)}الاختبار خاسر: الطلبية كلّفت ${fmt(t.cost_per_lead)} د.ت</div>`;
+  else if (isReady(p)) note = `<div class="note info">${icon('megaphone', 16)}جاهز لاختبار إعلاني</div>`;
+  return `<div class="best">
+    <div class="img" style="background:${bg};color:${fg}">${icon('box', 72)}${u ? `<img src="${u}" alt="" loading="lazy" referrerpolicy="no-referrer" data-fallback>` : ''}<span class="tag">الأعلى نقطة</span></div>
+    <div style="display:flex;align-items:flex-start;gap:10px;padding:0 4px">
+      <div style="flex:1;min-width:0"><h2 style="font-size:18px;font-weight:800">${esc(p.name)}</h2><div class="mut" style="font-size:13px">${esc(p.category || 'بدون صنف')}، ${esc(isReady(p) ? 'جاهزة للاختبار' : STAGES[stageOf(p)])}</div></div>
+      <b class="t-${tone(s)}" style="font-size:30px;font-weight:800;line-height:1.2">${Math.round(s)}</b>
+    </div>
+    <div class="dark-box"><div style="flex:1"><small>أقصى تكلفة للطلبية</small><b>${money(p.max_cpa)}</b></div>
+      ${t ? `<div style="text-align:end"><small>تكلفتها في آخر اختبار</small><b style="font-size:18px;color:var(--ok-l)">${money(t.cost_per_lead)}</b></div>` : ''}</div>
+    ${note}
+    <a href="#/product/${esc(p.id)}" class="btn soft">فتح صفحة المنتج</a>
+  </div>`;
+}
+
+/* =====================================================
+   7. جدول المنتجات وصفحة المنتجات
+   ===================================================== */
+function productTable(list, { full = false } = {}) {
+  if (!list.length) return '<p class="empty"><b>لا توجد منتجات هنا</b>جرّب مرحلة أخرى أو بحثاً آخر.</p>';
+  return `<div class="table-wrap"><table class="t resp">
+    <thead><tr><th scope="col" style="width:${full ? 30 : 34}%">المنتج</th><th scope="col" style="width:24%">النقطة من 100</th>
+      <th scope="col" class="c-hide" style="width:11%">الهامش</th><th scope="col" style="width:14%">أقصى تكلفة للطلبية</th>
+      ${full ? '<th scope="col" class="c-hide" style="width:8%">منافسون</th>' : ''}<th scope="col" style="width:${full ? 13 : 17}%">المرحلة</th></tr></thead>
+    <tbody>${list.map(p => `<tr data-href="#/product/${esc(p.id)}">
+      <th scope="row" class="c-prod" style="font-weight:400"><div class="prod">${thumb(p)}<span><a href="#/product/${esc(p.id)}">${esc(p.name)}</a><small>${esc(p.category || 'بدون صنف')}</small></span></div></th>
+      <td class="c-score">${scoreCell(p)}</td>
+      <td class="c-hide">${money(p.unit_margin)}</td>
+      <td class="c-cpa" style="font-weight:700"><span class="${isNum(p.max_cpa) && p.max_cpa <= 0 ? 't-bad' : ''}">${money(p.max_cpa)}</span></td>
+      ${full ? `<td class="c-hide">${fmt(p.competitors)}</td>` : ''}
+      <td class="c-st">${chip(p)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+
+const FILTERS = [['all', 'الكل'], ['idea', 'فكرة'], ['ready', 'جاهزة للاختبار'], ['testing', 'قيد الاختبار'], ['winner', 'رابح'], ['rejected', 'مرفوض']];
+function matchFilter(p, f) { return f === 'all' || (f === 'ready' ? isReady(p) : stageOf(p) === f); }
+
+function viewProducts() {
+  const q = S.q.toLowerCase();
+  const list = S.products.filter(p => matchFilter(p, S.filter) && (!q || `${p.name} ${p.category || ''}`.toLowerCase().includes(q)));
+  $('#view').innerHTML = pageHead('المنتجات', S.products.length ? `${plural(S.products.length, 'منتج واحد', 'منتجان', 'منتجات', 'منتجاً')} مرتبة حسب النقطة. اضغط على أي منتج لترى تفاصيله.` : 'لم تضف أي منتج بعد.') + `
+    <div class="filters" role="group" aria-label="تصفية حسب المرحلة">${FILTERS.map(([k, t]) => `<button type="button" data-f="${k}" aria-pressed="${S.filter === k}">${t} ${S.products.filter(p => matchFilter(p, k)).length}</button>`).join('')}</div>
+    ${S.q ? `<p class="mut" style="margin:0">نتائج البحث عن «${esc(S.q)}»: ${list.length}. <a href="#/products" id="clearQ">مسح البحث</a></p>` : ''}
+    ${S.products.length ? `<section class="card">${productTable(list, { full: true })}<div class="card-foot">${legend()}</div></section>` : welcome()}`;
+  $$('[data-f]').forEach(b => b.onclick = () => { S.filter = b.dataset.f; viewProducts(); });
+  const c = $('#clearQ'); if (c) c.onclick = e => { e.preventDefault(); S.q = ''; $('#q').value = ''; viewProducts(); };
+  const w = $('#welcomeAdd'); if (w) w.onclick = () => openForm();
+}
+
+/* =====================================================
+   8. صفحة المنتج
+   ===================================================== */
+async function viewProduct(id) {
   const res = await Promise.all([
-    sb.from('products').select('*').eq('id', id).single(),
-    sb.from('product_scores').select('*').eq('id', id).single(),
+    sb.from('products').select('*').eq('id', id).maybeSingle(),
     sb.from('signals').select('*').eq('product_id', id).order('observed_at', { ascending: false }),
     sb.from('local_market').select('*').eq('product_id', id).order('observed_at', { ascending: false }),
-    sb.from('ad_test_results').select('*').eq('product_id', id).order('created_at', { ascending: false }),
   ]);
-  const bad = res.find(r => r.error);
-  if (bad) return alert(bad.error.message);
-  const [P, S, sig, loc, tst] = res.map(r => r.data);
-  const s = Number(S.total_score) || 0;
+  const bad = res.find(r => r.error); if (bad) return fail(bad.error);
+  if (location.hash !== `#/product/${id}`) return;   // انتقل المستخدم لصفحة أخرى أثناء التحميل
+  const [P, sig, loc] = res.map(r => r.data);
+  const S0 = byId(id);
+  if (!P || !S0) { $('#view').innerHTML = `<a href="#/products" class="back">${icon('back', 16)}المنتجات</a><p class="empty"><b>هذا المنتج غير موجود</b>ربما حُذف.</p>`; return; }
+  const tests = S.tests.filter(t => t.product_id === id);
+  const s = scoreOf(S0), st = stageOf(P);
+  const set = settings();
+  const [bg, fg] = tintOf(P.name);
 
-  dlgV.innerHTML = `<div class="dh"><b>${esc(P.name)}</b>
-    <div style="display:flex;gap:.4rem"><button type="button" class="btn ghost sm" id="ed">تعديل</button><button type="button" class="btn ghost sm" id="del">حذف</button><button type="button" class="btn ghost sm" data-close>✕</button></div></div>
-  <div class="db">
-    <div style="display:flex;gap:1.2rem;align-items:center;flex-wrap:wrap">
-      <div style="font-size:44px;font-weight:700;color:${color(s)}">${Math.round(s)}<span class="mut" style="font-size:14px"> /100</span></div>
-      <div><span class="badge b-${esc(P.status)}">${ST[P.status] ?? esc(P.status)}</span>
-        <div class="mut" style="margin-top:.4rem">هامش الوحدة: <b>${num(S.unit_margin)}</b> د.ت · أقصى تكلفة لكل طلبية: <b class="${S.max_cpa > 0 ? 'ok' : 'bad'}">${num(S.max_cpa)}</b> د.ت</div>
-        ${link(P.source_url)}</div>
+  const stepBtn = (k, n) => `<button type="button" data-stage="${k}" aria-pressed="${st === k}" class="${k === 'rejected' ? 'rej' : ''}">${n ? n + '. ' : ''}${STAGES[k]}</button>`;
+  const cpaText = isNum(S0.max_cpa)
+    ? (S0.max_cpa > 0 ? 'إذا كلّفتك الطلبية في الإعلان أكثر من هذا تخسر.' : 'الهامش لا يغطي مصاريف الطرد المرفوض.')
+    : 'أدخل سعر البيع والتكلفة لحسابه.';
+
+  $('#view').innerHTML = `
+  <a href="#/products" class="back">${icon('back', 16)}كل المنتجات</a>
+  <section class="hero">
+    <div class="hero-head">
+      ${thumb(P, 84, 'lg')}
+      <div class="grow"><h1>${esc(P.name)}</h1><small>${esc(P.category || 'بدون صنف')}${safeUrl(P.source_url) ? `، <a href="${safeUrl(P.source_url)}" target="_blank" rel="noopener" style="color:#C7CBFF">رابط المصدر ${icon('link', 13)}</a>` : ''}</small></div>
+      <div style="display:flex;gap:8px"><button type="button" class="btn ghost sm" id="ed">${icon('edit', 15)}تعديل</button><button type="button" class="btn ghost sm" id="del">${icon('trash', 15)}حذف</button></div>
     </div>
-    <div class="parts sec">${[['الهامش', S.margin_pts, 30], ['الطلب', S.demand_pts, 25], ['المنافسة', S.competition_pts, 20], ['اللوجستيك', S.logistics_pts, 15], ['الإبهار', S.wow_pts, 10]]
-      .map(([t, v, m]) => `<div><b>${num(v)}</b><span>${t} /${m}</span></div>`).join('')}</div>
-    ${P.notes ? `<p class="mut">${esc(P.notes)}</p>` : ''}
+    <div class="stepper" role="group" aria-label="مرحلة المنتج"><span>المرحلة:</span>${stepBtn('idea', 1)}${stepBtn('testing', 2)}${stepBtn('winner', 3)}${stepBtn('rejected')}</div>
+    <div class="tiles">
+      <div class="tile"><small>النقطة</small><b style="color:${s >= 70 ? 'var(--ok-l)' : s >= 50 ? '#FBBF24' : '#FCA5A5'}">${Math.round(s)}<span style="font-size:14px;font-weight:500;color:var(--side-mut)"> من 100</span></b><p>${verdict(s)}. أضعف نقطة: ${weakest(S0)}.</p></div>
+      <div class="tile pri"><small>أقصى تكلفة للطلبية</small><b>${money(S0.max_cpa)}</b><p>${cpaText}</p></div>
+      <div class="tile"><small>هامش الوحدة</small><b>${money(S0.unit_margin)}</b><p>السعر ناقص التكلفة والتوصيل (${fmt(set.delivery_fee)} د.ت).</p></div>
+    </div>
+  </section>
 
-    <div class="sec"><h3>إشارات الطلب من الأسواق</h3>
-      ${table(sig, [['المصدر', r => SRC[r.source]], ['السوق', r => esc(r.market)], ['المؤشر', r => esc(MET[r.metric] || r.metric)], ['القيمة', r => num(r.value)], ['التاريخ', r => esc(r.observed_at)], ['', r => link(r.url)]], 'signals')}
-      <form class="inline" data-t="signals">
-        <div><label>المصدر</label><select name="source">${opts(SRC)}</select></div>
-        <div><label>السوق</label><input name="market" placeholder="MA, DZ, SA…" dir="ltr"></div>
-        <div><label>المؤشر</label><select name="metric">${opts(MET)}</select></div>
-        <div><label>القيمة</label><input name="value" type="number" step="any" required></div>
-        <div><label>الرابط</label><input name="url" type="url" dir="ltr"></div>
-        <button class="btn sm">إضافة</button>
-      </form></div>
+  <div class="row">
+    <div class="stack main">
+      <section class="card pad">
+        <div class="card-head"><div class="grow"><h2>مكوّنات النقطة</h2><p>النقطة من 100 مجموع هذه المعايير الخمسة.</p></div></div>
+        <div class="parts">${PARTS.map(([k, n, max, c, help]) => `<div class="part"><span>${n}</span><span class="bar"><i style="width:${Math.max(0, Math.min(100, (Number(S0[k]) || 0) / max * 100))}%;background:var(--${c})"></i></span><b>${fmt(S0[k])}/${max}</b><small>${help}</small></div>`).join('')}</div>
+      </section>
 
-    <div class="sec"><h3>المنافسة في تونس</h3>
-      ${table(loc, [['المنافس', r => esc(r.competitor_name)], ['السعر', r => num(r.price)], ['إعلانات نشطة', r => num(r.active_ads)], ['التاريخ', r => esc(r.observed_at)], ['', r => link(r.url)]], 'local_market')}
-      <form class="inline" data-t="local_market">
-        <div><label>الصفحة / المتجر</label><input name="competitor_name" required></div>
-        <div><label>السعر (د.ت)</label><input name="price" type="number" step="0.001" min="0"></div>
-        <div><label>إعلانات نشطة</label><input name="active_ads" type="number" min="0"></div>
-        <div><label>الرابط</label><input name="url" type="url" dir="ltr"></div>
-        <button class="btn sm">إضافة</button>
-      </form></div>
+      <section class="card pad">
+        <div class="card-head"><div class="grow"><h2>الاختبارات الإعلانية</h2><p>سجّل نتيجة كل اختبار لتعرف هل المنتج رابح.</p></div></div>
+        ${tests.length ? tests.map(t => `<div class="test">
+          <div class="test-head"><b>${esc(PLATFORMS[t.platform] || t.platform)}</b><span class="mut" style="font-size:13px">${dateTxt(t.created_at)}</span><span class="grow"></span>
+            ${t.profitable == null ? '' : t.profitable ? '<span class="chip st-winner">مربح</span>' : '<span class="chip st-rejected">خاسر</span>'}
+            <button type="button" class="icon-btn" data-del="ad_tests:${esc(t.id)}" aria-label="حذف هذا الاختبار">${icon('trash', 16)}</button></div>
+          <div class="stats"><div><small>المصروف</small><b>${money(t.spend)}</b></div><div><small>الطلبيات</small><b>${fmt(t.leads)}</b></div>
+            <div><small>تكلفة الطلبية</small><b>${money(t.cost_per_lead)}</b></div><div><small>المسلَّمة</small><b>${fmt(t.delivered)} من ${fmt(t.confirmed)}</b></div></div>
+        </div>`).join('') : '<p class="empty" style="padding:12px">لم تسجّل أي اختبار لهذا المنتج بعد.</p>'}
+        <details class="add"><summary>+ تسجيل نتيجة اختبار</summary>
+          <form class="form-grid" data-t="ad_tests">
+            <div><label>المنصة</label><select name="platform">${opts(PLATFORMS)}</select></div>
+            <div><label>المصروف (د.ت)</label><input name="spend" type="number" step="0.001" min="0" required></div>
+            <div><label>الطلبيات</label><input name="leads" type="number" min="0" required></div>
+            <div><label>المؤكَّدة</label><input name="confirmed" type="number" min="0" required></div>
+            <div><label>المسلَّمة</label><input name="delivered" type="number" min="0" required></div>
+            <div><label>المرفوضة</label><input name="returned" type="number" min="0" required></div>
+            <div class="full"><button class="btn">حفظ النتيجة</button></div>
+          </form></details>
+      </section>
 
-    <div class="sec"><h3>الاختبارات الإعلانية</h3>
-      ${table(tst, [['المنصة', r => esc(PLATFORMS[r.platform] || r.platform)], ['المصروف', r => num(r.spend)], ['طلبيات', r => num(r.leads)], ['تكلفة الطلبية', r => num(r.cost_per_lead)], ['التأكيد', r => pct(r.confirm_rate)], ['التسليم', r => pct(r.delivery_rate)],
-        ['النتيجة', r => r.profitable == null ? '—' : r.profitable ? '<b class="ok">مربح</b>' : '<b class="bad">خاسر</b>']], 'ad_tests')}
-      <form class="inline" data-t="ad_tests">
-        <div><label>المنصة</label><select name="platform">${opts(PLATFORMS)}</select></div>
-        <div><label>المصروف (د.ت)</label><input name="spend" type="number" step="0.001" min="0" required></div>
-        <div><label>الطلبيات</label><input name="leads" type="number" min="0" required></div>
-        <div><label>المؤكَّدة</label><input name="confirmed" type="number" min="0" required></div>
-        <div><label>المسلَّمة</label><input name="delivered" type="number" min="0" required></div>
-        <div><label>المرفوضة</label><input name="returned" type="number" min="0" required></div>
-        <button class="btn sm">إضافة</button>
-      </form></div>
+      <section class="card pad">
+        <div class="card-head"><div class="grow"><h2>إشارات الطلب</h2><p>ما يدلّ أن المنتج يبيع في أسواق أخرى. كل إشارة ترفع نقطة الطلب.</p></div></div>
+        <div class="list">${sig.length ? sig.map(r => `<div class="item"><span class="grow"><b>${esc(SRC[r.source] || r.source)}</b>${r.market ? ` <span class="mut">(${esc(r.market)})</span>` : ''}<small>${esc(MET[r.metric] || r.metric)}: ${fmt(r.value)}، ${dateTxt(r.observed_at)}</small></span>
+          ${safeUrl(r.url) ? `<a href="${safeUrl(r.url)}" target="_blank" rel="noopener" class="icon-btn" aria-label="فتح الرابط">${icon('link', 16)}</a>` : ''}
+          <button type="button" class="icon-btn" data-del="signals:${esc(r.id)}" aria-label="حذف هذه الإشارة">${icon('trash', 16)}</button></div>`).join('') : '<p class="empty" style="padding:12px">لا توجد إشارات بعد.</p>'}</div>
+        <details class="add"><summary>+ إضافة إشارة</summary>
+          <form class="form-grid" data-t="signals">
+            <div><label>المصدر</label><select name="source">${opts(SRC)}</select></div>
+            <div><label>السوق</label><input name="market" placeholder="MA، FR، SA…" dir="ltr"></div>
+            <div><label>المؤشر</label><select name="metric">${opts(MET)}</select></div>
+            <div><label>القيمة</label><input name="value" type="number" step="any" required></div>
+            <div class="full"><label>الرابط</label><input name="url" type="url" dir="ltr"></div>
+            <div class="full"><button class="btn">إضافة</button></div>
+          </form></details>
+      </section>
+
+      <section class="card pad">
+        <div class="card-head"><div class="grow"><h2>المنافسون في تونس</h2><p>الصفحات والمتاجر التونسية التي تبيع نفس المنتج.</p></div></div>
+        <div class="list">${loc.length ? loc.map(r => `<div class="item"><span class="grow"><b>${esc(r.competitor_name)}</b><small>السعر ${money(r.price)}، إعلانات نشطة ${fmt(r.active_ads)}، ${dateTxt(r.observed_at)}</small></span>
+          ${safeUrl(r.url) ? `<a href="${safeUrl(r.url)}" target="_blank" rel="noopener" class="icon-btn" aria-label="فتح الرابط">${icon('link', 16)}</a>` : ''}
+          <button type="button" class="icon-btn" data-del="local_market:${esc(r.id)}" aria-label="حذف هذا المنافس">${icon('trash', 16)}</button></div>`).join('') : '<p class="empty" style="padding:12px">لم تسجّل أي منافس بعد.</p>'}</div>
+        <details class="add"><summary>+ إضافة منافس</summary>
+          <form class="form-grid" data-t="local_market">
+            <div class="full"><label>اسم الصفحة أو المتجر</label><input name="competitor_name" required></div>
+            <div><label>سعرهم (د.ت)</label><input name="price" type="number" step="0.001" min="0"></div>
+            <div><label>إعلانات نشطة</label><input name="active_ads" type="number" min="0"></div>
+            <div class="full"><label>الرابط</label><input name="url" type="url" dir="ltr"></div>
+            <div class="full"><button class="btn">إضافة</button></div>
+          </form></details>
+      </section>
+    </div>
+
+    <aside class="stack aside">
+      <section class="card pad">
+        <div class="card-head"><h2>بيانات المنتج</h2></div>
+        <dl class="facts">
+          <div><dt>سعر البيع</dt><dd>${money(P.sell_price)}</dd></div>
+          <div><dt>تكلفة الوحدة واصلة</dt><dd>${money(P.unit_cost)}</dd></div>
+          <div><dt>المورّد</dt><dd>${esc(SUPPLIERS[P.supplier_type] || '—')}</dd></div>
+          <div><dt>الوزن</dt><dd>${isNum(P.weight_g) ? fmt(P.weight_g) + ' غ' : '—'}</dd></div>
+          <div><dt>قابل للكسر</dt><dd>${P.fragile ? 'نعم' : 'لا'}</dd></div>
+          <div><dt>فيه مقاسات</dt><dd>${P.has_sizes ? 'نعم' : 'لا'}</dd></div>
+          <div><dt>الإبهار</dt><dd>${isNum(P.wow_score) ? fmt(P.wow_score) + ' من 10' : '—'}</dd></div>
+          <div><dt>أُضيف في</dt><dd>${dateTxt(P.created_at)}</dd></div>
+        </dl>
+        ${P.notes ? `<p style="margin:16px 0 0;font-size:14px;white-space:pre-line">${esc(P.notes)}</p>` : ''}
+      </section>
+    </aside>
   </div>`;
 
-  dlgV.querySelector('[data-close]').onclick = () => dlgV.close();
-  dlgV.querySelector('#ed').onclick = () => { dlgV.close(); openForm(P); };
-  dlgV.querySelector('#del').onclick = async () => {
-    if (!confirm('حذف هذا المنتج وكل بياناته؟')) return;
+  $('#ed').onclick = () => openForm(P);
+  $('#del').onclick = async () => {
+    if (!confirm(`حذف «${P.name}» وكل بياناته (الاختبارات، الإشارات، المنافسين)؟ لا يمكن التراجع.`)) return;
     const { error } = await sb.from('products').delete().eq('id', id);
-    if (error) return alert(error.message);
-    dlgV.close();
-    loadProducts();
+    if (error) return fail(error);
+    await loadAll(); toast('حُذف المنتج'); location.hash = '#/products';
   };
-  // إضافة سطر جديد (إشارة، منافس، اختبار)
-  dlgV.querySelectorAll('form[data-t]').forEach(f => f.onsubmit = async e => {
-    e.preventDefault();
-    const { error } = await sb.from(f.dataset.t).insert({ ...formObj(f), product_id: id });
-    if (error) return alert(error.message);
-    await loadProducts();
-    openView(id);
+  $$('[data-stage]').forEach(b => b.onclick = async () => {
+    if (b.dataset.stage === st) return;
+    const { error } = await sb.from('products').update({ status: b.dataset.stage }).eq('id', id);
+    if (error) return fail(error);
+    await loadAll(); toast(`نُقل المنتج إلى: ${STAGES[b.dataset.stage]}`); viewProduct(id);
   });
-  // حذف سطر
-  dlgV.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+  $$('form[data-t]').forEach(f => f.onsubmit = async e => {
+    e.preventDefault();
+    const btn = f.querySelector('button'); btn.disabled = true;
+    const { error } = await sb.from(f.dataset.t).insert({ ...formObj(f), product_id: id });
+    btn.disabled = false;
+    if (error) return fail(error);
+    await loadAll(); toast('تم الحفظ'); viewProduct(id);
+  });
+  $$('[data-del]').forEach(b => b.onclick = async () => {
+    if (!confirm('حذف هذا السطر؟')) return;
     const [t, rid] = b.dataset.del.split(':');
     const { error } = await sb.from(t).delete().eq('id', rid);
-    if (error) return alert(error.message);
-    await loadProducts();
-    openView(id);
+    if (error) return fail(error);
+    await loadAll(); toast('حُذف'); viewProduct(id);
   });
-  if (!dlgV.open) dlgV.showModal();
 }
 
-/* ================= الإعدادات ================= */
-async function loadSettings() {
-  const { data: { user } } = await sb.auth.getUser();
-  const { data } = await sb.from('settings').select('*').eq('user_id', user.id).maybeSingle();
-  const s = data || DEFAULT_SETTINGS;
-  const f = $('#setForm');
-  f.delivery_fee.value = s.delivery_fee;
-  f.return_fee.value = s.return_fee;
-  f.confirm_rate.value = Math.round(s.confirm_rate * 100);
-  f.delivery_rate.value = Math.round(s.delivery_rate * 100);
+/* =====================================================
+   9. صفحة الاختبارات وصفحة المنافسين
+   ===================================================== */
+function viewTests() {
+  const rows = S.tests;
+  $('#view').innerHTML = pageHead('الاختبارات الإعلانية', 'كل الاختبارات التي سجّلتها، الأحدث أولاً. الاختبار مربح إذا كانت تكلفة الطلبية أقل من الحد.') + `
+  <section class="card">${rows.length ? `<div class="table-wrap"><table class="t">
+    <thead><tr><th scope="col">المنتج</th><th scope="col">المنصة</th><th scope="col">التاريخ</th><th scope="col">المصروف</th><th scope="col">الطلبيات</th><th scope="col">تكلفة الطلبية</th><th scope="col">الحد</th><th scope="col">النتيجة</th></tr></thead>
+    <tbody>${rows.map(t => { const p = byId(t.product_id) || { name: '—' }; return `<tr data-href="#/product/${esc(t.product_id)}">
+      <th scope="row" style="font-weight:400"><div class="prod">${thumb(p, 36)}<a href="#/product/${esc(t.product_id)}">${esc(p.name)}</a></div></th>
+      <td>${esc(PLATFORMS[t.platform] || t.platform)}</td><td>${dateTxt(t.created_at)}</td><td>${money(t.spend)}</td><td>${fmt(t.leads)}</td>
+      <td style="font-weight:700">${money(t.cost_per_lead)}</td><td>${money(t.max_cpa)}</td>
+      <td>${t.profitable == null ? '—' : t.profitable ? '<span class="chip st-winner">مربح</span>' : '<span class="chip st-rejected">خاسر</span>'}</td></tr>`; }).join('')}</tbody></table></div>`
+    : '<p class="empty"><b>لا توجد اختبارات بعد</b>افتح صفحة منتج، ثم سجّل نتيجة اختباره الإعلاني.</p>'}</section>`;
 }
 
-$('#setForm').onsubmit = async e => {
-  e.preventDefault();
-  const o = formObj(e.target);
-  o.confirm_rate /= 100;
-  o.delivery_rate /= 100;
-  const { data: { user } } = await sb.auth.getUser();
-  const { error } = await sb.from('settings').upsert({ ...o, user_id: user.id });
-  $('#setMsg').className = 'msg ' + (error ? 'bad' : 'ok');
-  $('#setMsg').textContent = error ? error.message : 'تم الحفظ ✓';
-  if (!error) loadProducts();
-};
+async function viewCompetitors() {
+  $('#view').innerHTML = pageHead('المنافسون في تونس', 'كل الصفحات والمتاجر التي سجّلتها، مع مقارنة سعرهم بسعرك.') + '<p class="empty">جارٍ التحميل…</p>';
+  const { data, error } = await sb.from('local_market').select('*').order('observed_at', { ascending: false });
+  if (error) return fail(error);
+  if (!location.hash.startsWith('#/competitors')) return;
+  const rows = data || [];
+  $('#view').innerHTML = pageHead('المنافسون في تونس', 'كل الصفحات والمتاجر التي سجّلتها، مع مقارنة سعرهم بسعرك.') + `
+  <section class="card">${rows.length ? `<div class="table-wrap"><table class="t">
+    <thead><tr><th scope="col">المنتج</th><th scope="col">الصفحة أو المتجر</th><th scope="col">سعرهم</th><th scope="col">سعرك</th><th scope="col">إعلانات نشطة</th><th scope="col">التاريخ</th><th scope="col">الرابط</th></tr></thead>
+    <tbody>${rows.map(r => { const p = byId(r.product_id) || { name: '—' }; const diff = isNum(r.price) && isNum(p.sell_price) ? r.price - p.sell_price : null; return `<tr data-href="#/product/${esc(r.product_id)}">
+      <th scope="row" style="font-weight:400"><div class="prod">${thumb(p, 36)}<a href="#/product/${esc(r.product_id)}">${esc(p.name)}</a></div></th>
+      <td>${esc(r.competitor_name)}</td>
+      <td style="font-weight:700">${money(r.price)}${diff == null || diff === 0 ? '' : `<small class="${diff < 0 ? 't-bad' : 't-ok'}" style="display:block;font-size:12px">${diff < 0 ? 'أرخص منك بـ' : 'أغلى منك بـ'} ${fmt(Math.abs(diff))} د.ت</small>`}</td>
+      <td>${money(p.sell_price)}</td><td>${fmt(r.active_ads)}</td><td>${dateTxt(r.observed_at)}</td>
+      <td>${safeUrl(r.url) ? `<a href="${safeUrl(r.url)}" target="_blank" rel="noopener">فتح</a>` : '—'}</td></tr>`; }).join('')}</tbody></table></div>`
+    : '<p class="empty"><b>لم تسجّل أي منافس بعد</b>افتح صفحة منتج، ثم أضف الصفحات التونسية التي تبيعه.</p>'}</section>`;
+}
+
+/* =====================================================
+   10. الإعدادات
+   ===================================================== */
+function viewSettings() {
+  const s = settings();
+  $('#view').innerHTML = pageHead('الإعدادات', 'هذه الأرقام تدخل في حساب الهامش وأقصى تكلفة للطلبية لكل المنتجات. حدّثها من نتائجك الحقيقية.') + `
+  <div class="row">
+    <section class="card pad main">
+      <form id="setForm" class="form-grid">
+        <div><label for="s1">سعر التوصيل (د.ت)</label><input id="s1" name="delivery_fee" type="number" step="0.001" min="0" required value="${esc(s.delivery_fee)}"><p class="hint">ما تدفعه لشركة التوصيل عن كل طرد.</p></div>
+        <div><label for="s2">مصاريف الطرد المرفوض (د.ت)</label><input id="s2" name="return_fee" type="number" step="0.001" min="0" required value="${esc(s.return_fee)}"><p class="hint">ما تخسره عندما يرفض الزبون الطرد.</p></div>
+        <div><label for="s3">نسبة التأكيد (%)</label><input id="s3" name="confirm_rate" type="number" min="0" max="100" required value="${Math.round(s.confirm_rate * 100)}"><p class="hint">من كل 100 طلبية، كم يؤكّدها الزبون بالهاتف.</p></div>
+        <div><label for="s4">نسبة التسليم (%)</label><input id="s4" name="delivery_rate" type="number" min="0" max="100" required value="${Math.round(s.delivery_rate * 100)}"><p class="hint">من كل 100 طرد مؤكَّد، كم يستلمه الزبون فعلاً.</p></div>
+        <div class="full dlg-foot"><button class="btn">حفظ الأرقام</button></div>
+      </form>
+    </section>
+    <section class="card pad aside">
+      <div class="card-head"><h2>كيف تُستعمل هذه الأرقام؟</h2></div>
+      <div class="formula">أقصى تكلفة للطلبية =<br>(التأكيد × التسليم × هامش الوحدة) − (التأكيد × نسبة الرفض × مصاريف الطرد المرفوض)</div>
+      <p class="mut" style="font-size:13px;margin:12px 0 0">هامش الوحدة = سعر البيع − تكلفة الوحدة − سعر التوصيل. إذا دفعت في الإعلان أكثر من «أقصى تكلفة للطلبية» لكل طلبية، فأنت تخسر.</p>
+    </section>
+  </div>`;
+  $('#setForm').onsubmit = async e => {
+    e.preventDefault();
+    const o = formObj(e.target);
+    o.confirm_rate /= 100; o.delivery_rate /= 100;
+    const { error } = await sb.from('settings').upsert({ ...o, user_id: S.user.id });
+    if (error) return fail(error);
+    await loadAll(); toast('تم حفظ الأرقام، وأُعيد حساب كل المنتجات');
+  };
+}
+
+/* =====================================================
+   11. نافذة إضافة / تعديل منتج
+   ===================================================== */
+const dlg = $('#dlgForm');
+function openForm(p = {}) {
+  const v = k => esc(p[k] ?? '');
+  const st = stageOf(p) || 'idea';
+  dlg.innerHTML = `<form id="pf">
+  <div class="dlg-head"><h2 id="dlgTitle">${p.id ? 'تعديل المنتج' : 'إضافة فكرة منتج'}</h2><button type="button" class="icon-btn" data-close aria-label="إغلاق">${icon('x', 20)}</button></div>
+  <div class="dlg-body">
+    <div class="full"><label for="f-name">اسم المنتج *</label><input id="f-name" name="name" required value="${v('name')}"></div>
+    <div><label for="f-cat">الصنف</label><input id="f-cat" name="category" value="${v('category')}" placeholder="مثلاً: مطبخ"></div>
+    <div><label for="f-st">المرحلة</label><select id="f-st" name="status">${opts(STAGES, st)}</select></div>
+    <div><label for="f-cost">تكلفة الوحدة واصلة (د.ت)</label><input id="f-cost" name="unit_cost" type="number" step="0.001" min="0" value="${v('unit_cost')}"><p class="hint">ثمن الشراء مع الشحن والديوانة.</p></div>
+    <div><label for="f-price">سعر البيع (د.ت)</label><input id="f-price" name="sell_price" type="number" step="0.001" min="0" value="${v('sell_price')}"><p class="hint">السعر الذي سيدفعه الزبون.</p></div>
+    <div><label for="f-sup">المورّد</label><select id="f-sup" name="supplier_type">${opts(SUPPLIERS, p.supplier_type)}</select></div>
+    <div><label for="f-w">الوزن (غرام)</label><input id="f-w" name="weight_g" type="number" min="0" value="${v('weight_g')}"></div>
+    <div><label for="f-wow">الإبهار (من 0 إلى 10)</label><input id="f-wow" name="wow_score" type="number" min="0" max="10" value="${v('wow_score')}"><p class="hint">هل يلفت الانتباه في فيديو قصير؟</p></div>
+    <div class="checks"><label class="check"><input type="checkbox" name="fragile" ${p.fragile ? 'checked' : ''}>قابل للكسر</label>
+    <label class="check"><input type="checkbox" name="has_sizes" ${p.has_sizes ? 'checked' : ''}>فيه مقاسات</label></div>
+    <div class="full"><label for="f-img">رابط صورة المنتج</label>
+      <div class="img-preview"><span id="imgPrev">${thumb(p, 56)}</span><div style="flex:1"><input id="f-img" name="image_url" type="url" dir="ltr" value="${v('image_url')}" placeholder="https://…"><p class="hint">من AliExpress مثلاً: اضغط على الصورة بالزر الأيمن واختر «نسخ عنوان الصورة».</p></div></div></div>
+    <div class="full"><label for="f-src">رابط المصدر</label><input id="f-src" name="source_url" type="url" dir="ltr" value="${v('source_url')}" placeholder="https://…"></div>
+    <div class="full"><label for="f-notes">ملاحظات</label><textarea id="f-notes" name="notes">${v('notes')}</textarea></div>
+    <div class="full dlg-foot"><button class="btn">${p.id ? 'حفظ التعديلات' : 'إضافة المنتج'}</button><button type="button" class="btn ghost" data-close>إلغاء</button><span class="msg t-bad" id="pfMsg" role="alert"></span></div>
+  </div></form>`;
+  $$('[data-close]', dlg).forEach(b => b.onclick = () => dlg.close());
+  $('#f-img', dlg).oninput = e => { $('#imgPrev', dlg).innerHTML = thumb({ name: $('#f-name', dlg).value || p.name, image_url: e.target.value }, 56); };
+  $('#pf', dlg).onsubmit = async e => {
+    e.preventDefault();
+    const btn = e.submitter; if (btn) btn.disabled = true;
+    const o = formObj(e.target);
+    const { data, error } = p.id
+      ? await sb.from('products').update(o).eq('id', p.id).select('id').single()
+      : await sb.from('products').insert(o).select('id').single();
+    if (btn) btn.disabled = false;
+    if (error) { $('#pfMsg', dlg).textContent = error.message; return; }
+    dlg.close();
+    await loadAll();
+    toast(p.id ? 'حُفظت التعديلات' : 'أُضيف المنتج');
+    const target = `#/product/${data.id}`;
+    if (location.hash === target) viewProduct(data.id); else location.hash = target;
+  };
+  dlg.showModal();
+  $('#f-name', dlg).focus();
+}
